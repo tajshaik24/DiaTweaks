@@ -1,4 +1,5 @@
 #import "StdPatch/Hide.h"
+#import <objc/message.h>
 #import <os/log.h>
 #import <pthread.h>
 #import <stdatomic.h>
@@ -233,11 +234,25 @@ NSView *DPTabShowing(NSWindow *window, NSString *pageID, BOOL anyWindow) {
     return exact ?: selected;
 }
 
+const char *DPPeekHostViewName(void) { return objc_getClass(DPDiaPeekHostView160) ? DPDiaPeekHostView160 : DPDiaPeekHostView; }
+
+const char *DPPeekViewControllerName(void) { return objc_getClass(DPDiaPeekViewController160) ? DPDiaPeekViewController160 : DPDiaPeekViewController; }
+
 static char DPPinnedRowKey;
+
+// A page Peek shows has no row of its own, so the tab behind it would stand in for it.
+static BOOL DPPageInPeek(id page) {
+    if (![page respondsToSelector:@selector(nativeView)]) return NO;
+    id native = ((id (*)(id, SEL))objc_msgSend)(page, @selector(nativeView));
+    for (NSView *view = [native isKindOfClass:NSView.class] ? native : nil; view; view = view.superview)
+        if (DPIsKind(view, DPPeekHostViewName()) || DPIsKind(view, "DPPeekCard")) return YES;
+    return NO;
+}
 
 // Icon tiles' links already open new tabs; a pinned row's don't, and only its context menu says it is pinned.
 // Several hooks ask about the same click and the menu is costly to build, so an answer holds for half a second.
 BOOL DPPageInPinnedRow(NSWindow *window, id page) {
+    if (DPPageInPeek(page)) return NO;
     NSArray *memo = page ? DPGet(page, &DPPinnedRowKey) : nil;
     CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (memo && [memo[2] nonretainedObjectValue] == window && now - [memo[1] doubleValue] < 0.5) return [memo[0] boolValue];
@@ -250,7 +265,9 @@ BOOL DPPageInPinnedRow(NSWindow *window, id page) {
 
 BOOL DPIsWebURL(NSURL *url) {
     if (![url isKindOfClass:NSURL.class]) return NO;
-    NSString *scheme = url.scheme;
+    // A schemeless URL such as 127.0.0.1:8765/a has a nil scheme, and messaging nil answers NSOrderedSame.
+    NSString *scheme = url.scheme, *host = url.host;
+    if (!scheme.length || !host.length) return NO;
     return [scheme caseInsensitiveCompare:@"http"] == NSOrderedSame || [scheme caseInsensitiveCompare:@"https"] == NSOrderedSame;
 }
 

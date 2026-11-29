@@ -95,8 +95,10 @@ static NSString *DPVerifyCompactCommandBar(DPPatch *patch) {
         BOOL beside = NSMinY(goFrame) < NSMaxY(input.frame) && NSMaxY(goFrame) > NSMinY(input.frame);
         if (beside != patch->on) return patch->on ? @"Go is still under the input" : @"Go is still beside the input";
         NSView *panel = commandBar.superview.superview;
+        // The command bar keeps its full height while the panel is trimmed, so the cut is what the hidden rows took off it.
+        CGFloat untrimmed = NSHeight(commandBar.frame) - DPHiddenSuggestionsHeight(DPCommandBarPart(commandBar, DPDiaCommandBarSuggestions));
         if (DPIsKind(panel, DPDiaAssistantPanel) && DPIsKind(panel.superview.superview, DPDiaNewTabPage)
-            && (NSHeight(panel.frame) < NSHeight(commandBar.frame) - 0.5) != patch->on)
+            && (NSHeight(panel.frame) < untrimmed - 0.5) != patch->on)
             return patch->on ? @"new tab page keeps the empty row" : @"new tab page is still trimmed";
     }
     return nil;

@@ -35,6 +35,7 @@ static NSMapTable<NSWindow *, id> *gScriptWindows;
 
 @interface DPFakeTabState : NSObject
 @property (nonatomic, copy) NSString *selectionStyle, *contentID;
+@property (nonatomic, strong) NSNumber *hovered;
 @end
 static int gDescriptions, gMenuBuilds;
 
@@ -44,7 +45,10 @@ static int gDescriptions, gMenuBuilds;
     return self.contentID ? [NSString stringWithFormat:@"state(contentIDs: [%@], selectionStyle: %@)", self.contentID, self.selectionStyle ?: @"nil"]
                           : [NSString stringWithFormat:@"state(selectionStyle: %@)", self.selectionStyle ?: @"nil"];
 }
-- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqual:@"selectionStyle"] ? self.selectionStyle : nil; }
+- (id)safeSwiftValueForKey:(NSString *)key {
+    if ([key isEqual:@"isHovered"]) return self.hovered;
+    return [key isEqual:@"selectionStyle"] ? self.selectionStyle : nil;
+}
 @end
 
 @interface DPFakeTabSubject : NSObject
@@ -109,6 +113,7 @@ static int gDescriptions, gMenuBuilds;
 @end
 @implementation ArcWebContents
 - (NSView *)createPaneHostView { return [[DPPeekHostMock alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)]; }
+- (void)setTopBandColorDelegate:(id)delegate {}
 - (void)attachToPaneHostView:(NSView *)host { self.attachedHost = host; }
 - (void)detachFromPaneHostView:(NSView *)host { gDetachCalls++; if (self.attachedHost == host) self.attachedHost = nil; }
 - (void)close { gCloseCalls++; }
@@ -229,6 +234,16 @@ static void DPProbe_updateTrackingAreas(NSView *self, SEL _cmd) {
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
                                                          owner:self userInfo:@{ @"probe" : @YES }]];
 }
+
+@interface DPNativeBadgeOwner : NSObject <DPPeekBadgeOwner>
+@property (nonatomic, strong) NSView *tabBadge;
+@property (nonatomic, weak) NSWindow *window, *originWindow;
+@property (nonatomic, weak) id source;
+@property (nonatomic) BOOL closing, parked;
+@property (nonatomic, getter=isHidden) BOOL hidden;
+@end
+@implementation DPNativeBadgeOwner
+@end
 
 static int failures;
 static void Check(BOOL ok, const char *message) {
@@ -400,6 +415,79 @@ int main(void) {
         [reboundA removeFromSuperview];
         topRowA.viewModel.stateSubject.currentValue.contentID = uuidA;
         DPPeekRefreshTabBadge(p1);
+
+        {
+            DPNativeBadgeOwner *owner = [DPNativeBadgeOwner new];
+            owner.window = window;
+            DPPeekShowTabBadgeOnTab(owner, nil);
+            Check(owner.tabBadge.superview == topRowA, "a native owner's 👀 badge lands on the selected tab when no tab is given");
+            BOOL known = NO;
+            Check(DPPeekTabBadgeSelected(owner, &known) && known, "a native owner's badge reports its tab as selected");
+            DPPeekRefreshTabBadge(owner);
+            Check(owner.tabBadge.superview == topRowA, "refreshing a native owner's badge keeps it on its tab");
+            topRowA.viewModel.stateSubject.currentValue.contentID = uuidOther;
+            DPPeekRefreshTabBadge(owner);
+            Check(owner.tabBadge.superview == nil, "a native owner's badge leaves a recycled tab like a card's");
+            topRowA.viewModel.stateSubject.currentValue.contentID = uuidA;
+            DPPeekRefreshTabBadge(owner);
+            Check(owner.tabBadge.superview == topRowA, "a native owner's badge returns with its tab");
+            owner.closing = YES;
+            [owner.tabBadge removeFromSuperview];
+            DPPeekRefreshTabBadge(owner);
+            Check(owner.tabBadge.superview == nil, "a closing native owner's badge is not re-placed");
+            owner.closing = NO;
+            DPPeekHideTabBadge(owner);
+            Check(owner.tabBadge == nil, "hiding a native owner's badge clears it");
+            DPPeekShowTabBadgeOnTab(owner, topRowA);
+            Check(owner.tabBadge.superview == topRowA && p1.tabBadge.superview == topRowA, "a native badge sits beside a card's badge on the same tab");
+            DPPeekHideTabBadge(owner);
+            Check(owner.tabBadge == nil && p1.tabBadge.superview == topRowA, "hiding a native owner's badge leaves the card's alone");
+            owner.window = nil;
+            DPPeekShowTabBadgeOnTab(owner, nil);
+            Check(owner.tabBadge != nil && owner.tabBadge.superview == nil, "a native owner with no window gets an unplaced badge instead of another window's tab");
+            DPPeekHideTabBadge(owner);
+        }
+
+        {
+            // Dia can rebuild a row under the pointer, and then no mouseExited ever brings the 👀 back.
+            DPNativeBadgeOwner *owner = [DPNativeBadgeOwner new];
+            owner.window = window;
+            DPPeekShowTabBadgeOnTab(owner, nil);
+            NSView *badge = owner.tabBadge;
+            Check(badge.superview == topRowA && !badge.hidden, "a fresh 👀 shows on the selected tab");
+            ((void (*)(id, SEL, id))objc_msgSend)(badge, @selector(mouseEntered:), nil);
+            Check(badge.hidden, "the pointer on an unpinned tab hides its 👀");
+            DPPeekRefreshTabBadge(owner);
+            Check(badge.hidden, "a refresh with no hover state to read leaves the 👀 as it is");
+            topRowA.viewModel.stateSubject.currentValue.hovered = @YES;
+            DPPeekRefreshTabBadge(owner);
+            Check(badge.hidden, "a refresh while the tab is still hovered leaves it hidden");
+            topRowA.viewModel.stateSubject.currentValue.hovered = @NO;
+            DPPeekRefreshTabBadge(owner);
+            Check(!badge.hidden && owner.tabBadge == badge && badge.superview == topRowA, "a refresh after the hover ended brings the 👀 back");
+            topRowA.viewModel.stateSubject.currentValue.hovered = nil;
+            ((void (*)(id, SEL, id))objc_msgSend)(badge, @selector(mouseEntered:), nil);
+            topRowA.hidden = YES;
+            DPPeekRefreshTabBadge(owner);
+            topRowA.hidden = NO;
+            Check(!badge.hidden, "a hidden tab doesn't keep the 👀 hidden for when it comes back");
+            DPPeekHideTabBadge(owner);
+        }
+
+        {
+            // The selected tab belongs to whatever is in front, which a parked Peek's tab is not.
+            DPNativeBadgeOwner *owner = [DPNativeBadgeOwner new];
+            DPPeekShowTabBadgeOnTab(owner, nil);
+            Check(owner.tabBadge != nil && owner.tabBadge.superview == nil, "a badge with no window and no tab starts unplaced");
+            owner.window = window;
+            owner.parked = YES;
+            DPPeekRefreshTabBadge(owner);
+            Check(owner.tabBadge.superview == nil, "refreshing a parked owner's unplaced badge doesn't guess the selected tab");
+            owner.parked = NO;
+            DPPeekRefreshTabBadge(owner);
+            Check(owner.tabBadge.superview == topRowA, "an owner that is showing again takes the selected tab");
+            DPPeekHideTabBadge(owner);
+        }
 
         window.fakeScale = 1.0;
         [p1 viewDidChangeBackingProperties];

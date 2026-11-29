@@ -166,6 +166,9 @@ NSArray<NSView *> *DPFindAllViews(const char *className);  // Also those in wind
 NSString *DPTabLayout(void);
 NSView *DPSubview(NSView *parent, const char *className);
 BOOL DPIsKind(id object, const char *className);
+// Dia's Peek view and controller, which 1.60 renamed: the class this Dia has, or the 1.59 name when it has neither.
+const char *DPPeekHostViewName(void);
+const char *DPPeekViewControllerName(void);
 BOOL DPIsFloatingChat(NSView *popover);
 BOOL DPIsChatButton(NSView *view);
 BOOL DPHasLabel(NSView *view, NSString *accessibilityLabel);

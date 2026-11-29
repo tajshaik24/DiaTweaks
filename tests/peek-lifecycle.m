@@ -18,6 +18,7 @@ static NSURL *gGivenURL;
 
 @implementation DPFakePeekPage
 - (NSView *)createPaneHostView { return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)]; }
+- (void)setTopBandColorDelegate:(id)delegate {}
 - (void)attachToPaneHostView:(NSView *)host { self.attachedHost = host; }
 - (void)detachFromPaneHostView:(NSView *)host { gDetachCalls++; if (self.attachedHost == host) self.attachedHost = nil; }
 - (void)close { gCloseCalls++; }
@@ -83,6 +84,18 @@ static NSURL *gGivenURL;
 @end
 @implementation ArcWebContents
 @end
+
+@interface DPNativeViewPage : DPFakePeekPage
+@property (nonatomic, strong) NSView *nativeView;
+@property (nonatomic, copy) NSString *identifier;
+@end
+@implementation DPNativeViewPage
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"identifier"] ? self.identifier : nil; }
+@end
+
+static BOOL gNativePreload, gNativePeekOpen;
+static BOOL DPNativePreloadEnabled(void) { return gNativePreload; }
+static BOOL DPNativePeekIsOpen(NSWindow *window) { return gNativePeekOpen; }
 
 @interface WebContentsViewCocoa : NSView
 @end
@@ -326,6 +339,134 @@ int main(void) {
               "a warmed page nobody opens cools itself once the idle timeout passes");
         DPPeekWarmIdle = 25;
         [idleWindow close];
+
+        {
+            DPPeekTestWindow *nativeWindow = MakeWindow(NSMakeRect(-29000, -29000, 600, 400));
+            NSURL *url = [NSURL URLWithString:@"https://native.example/a"], *otherURL = [NSURL URLWithString:@"https://native.example/b"];
+            DPPeek.on = NO;
+
+            CHECK(!DPPeekNativePreloadOn(), "native preload is off until a tweak registers");
+            DPPeekRegisterNativePreload(DPNativePreloadEnabled, DPNativePeekIsOpen);
+            CHECK(!DPPeekNativePreloadOn(), "a registered native preload starts off");
+            gNativePreload = YES;
+            CHECK(DPPeekNativePreloadOn(), "a registered native preload follows its own switch");
+
+            DPPeekWarm(nativeWindow, source, url);
+            CHECK(DPPeekHasWarm() && [DPPeekWarmSlots objectForKey:nativeWindow], "hover preloading warms a page for a native tweak with DPPeek off");
+            gNativePeekOpen = YES;
+            DPPeekWarm(nativeWindow, source, otherURL);
+            CHECK([[DPPeekWarmSlots objectForKey:nativeWindow].url isEqual:url], "an open native Peek keeps a different link from re-warming");
+            DPPeekCoolIn(nativeWindow);
+            DPPeekWarm(nativeWindow, source, url);
+            CHECK(!DPPeekHasWarm(), "an open native Peek stops warming altogether");
+            gNativePeekOpen = NO;
+
+            DPFakePeekPage *claimed = nil;
+            gDetachCalls = 0;
+            DPPeekWarm(nativeWindow, source, url);
+            claimed = [DPPeekWarmSlots objectForKey:nativeWindow].page;
+            NSView *claimedHost = [DPPeekWarmSlots objectForKey:nativeWindow].view;
+            CHECK(claimed && objc_getAssociatedObject(claimed, NSSelectorFromString(@"dp_nonTabWebContents")), "a warm page is marked as not a tab's page");
+            id taken = DPPeekTakeWarmForURL(nativeWindow, url);
+            CHECK(taken == claimed && !DPPeekHasWarm(), "taking the warm page for its URL hands it over and empties the slot");
+            CHECK(gDetachCalls == 1 && claimedHost.superview == nil && claimed.attachedHost == nil, "the taken page is detached from its warm host");
+            CHECK(!objc_getAssociatedObject(claimed, NSSelectorFromString(@"dp_nonTabWebContents")), "the taken page counts as a tab page again");
+            CHECK(DPPeekTakeWarmForURL(nativeWindow, url) == nil, "nothing is left to take once the warm page is taken");
+
+            gDetachCalls = gCloseCalls = 0;
+            DPPeekWarm(nativeWindow, source, url);
+            id stale = [DPPeekWarmSlots objectForKey:nativeWindow].page;
+            CHECK(DPPeekTakeWarmForURL(nativeWindow, otherURL) == nil && !DPPeekHasWarm() && gDetachCalls == 1 && stale != nil,
+                  "a warm page for another URL is discarded instead of handed over");
+            CHECK(DPPeekTakeWarmForURL(nil, url) == nil, "no window, no warm page");
+
+            DPFakePeekPage *otherSource = [DPFakePeekPage new];
+            gDetachCalls = 0;
+            DPPeekWarm(nativeWindow, source, url);
+            id forSource = [DPPeekWarmSlots objectForKey:nativeWindow].page;
+            CHECK(DPPeekTakeWarmForSource(nativeWindow, otherSource, url) == nil && !DPPeekHasWarm() && gDetachCalls == 1 && forSource != nil,
+                  "a warm page for another tab is discarded instead of handed over");
+            DPPeekWarm(nativeWindow, source, url);
+            forSource = [DPPeekWarmSlots objectForKey:nativeWindow].page;
+            CHECK(DPPeekTakeWarmForSource(nativeWindow, source, url) == forSource && !DPPeekHasWarm(), "the tab a page was warmed for takes it");
+            DPPeekWarm(nativeWindow, source, url);
+            forSource = [DPPeekWarmSlots objectForKey:nativeWindow].page;
+            CHECK(DPPeekTakeWarmForSource(nativeWindow, nil, url) == forSource, "naming no tab takes whatever was warmed");
+            DPPeekWarm(nativeWindow, source, url);
+            DPPeekWarm(nativeWindow, otherSource, url);
+            CHECK([DPPeekWarmSlots objectForKey:nativeWindow].source == otherSource && [DPPeekWarmSlots objectForKey:nativeWindow].page != forSource,
+                  "warming the same link for another tab doesn't reuse the first tab's page");
+            DPPeekCoolIn(nativeWindow);
+
+            gDetachCalls = 0;
+            NSView *spareHost = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+            [nativeWindow.contentView addSubview:spareHost];
+            DPPeekDiscardPage([DPFakePeekPage new], spareHost);
+            CHECK(gDetachCalls == 1 && spareHost.superview == nil, "DPPeekDiscardPage detaches the page from its host");
+            DPPeekDiscardPage(nil, nil);
+
+            DPPeekRegisterNativePreload(NULL, NULL);
+            gNativePreload = NO;
+            CHECK(!DPPeekNativePreloadOn(), "unregistering native preload turns it off");
+            DPPeekCool();
+            [nativeWindow close];
+            DPPeek.on = YES;
+        }
+
+        {
+            DPPeekTestWindow *trackWindow = MakeWindow(NSMakeRect(-28000, -29000, 600, 400));
+            NSView *hostA = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 400)], *hostB = [[NSView alloc] initWithFrame:NSMakeRect(300, 0, 300, 400)];
+            [trackWindow.contentView addSubview:hostA];
+            [trackWindow.contentView addSubview:hostB];
+            DPNativeViewPage *tabPage = [DPNativeViewPage new], *peekPage = [DPNativeViewPage new], *looseTab = [DPNativeViewPage new];
+            tabPage.nativeView = [[NSView alloc] initWithFrame:hostA.bounds];
+            peekPage.nativeView = [[NSView alloc] initWithFrame:hostB.bounds];
+            [hostA addSubview:tabPage.nativeView];
+            [hostB addSubview:peekPage.nativeView];
+            tabPage.identifier = @"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA";
+            peekPage.identifier = @"BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB";
+
+            CHECK(![DPPeekKnownWebContents() containsObject:tabPage], "a page nobody has shown us is not tracked");
+            DPPeekTrackPage(tabPage);
+            DPPeekTrackPage(tabPage);
+            DPPeekTrackPage(peekPage);
+            DPPeekTrackPage(nil);
+            NSUInteger tabCopies = 0;
+            for (id page in DPPeekKnownWebContents()) if (page == tabPage) tabCopies++;
+            CHECK(tabCopies == 1 && [DPPeekKnownWebContents() containsObject:peekPage], "tracked pages are listed once");
+
+            __weak DPNativeViewPage *weakDying = nil;
+            @autoreleasepool {
+                DPNativeViewPage *dying = [DPNativeViewPage new];
+                DPPeekTrackPage(dying);
+                weakDying = dying;
+                CHECK([DPPeekKnownWebContents() containsObject:dying], "a tracked page is listed while it lives");
+            }
+            CHECK(weakDying == nil && ![DPPeekKnownWebContents() containsObject:weakDying], "tracking never keeps a page alive");
+
+            CHECK(DPPeekWebContentsUnder(hostA) == tabPage && DPPeekWebContentsUnder(hostB) == peekPage, "a container maps back to the page shown in it");
+            CHECK(DPPeekWebContentsUnder(trackWindow.contentView) != nil, "the window's content view contains a tracked page");
+            CHECK(DPPeekWebContentsUnder(tabPage.nativeView) == tabPage, "a page's own view maps back to it");
+            CHECK(DPPeekWebContentsUnder(nil) == nil && DPPeekWebContentsUnder([NSView new]) == nil, "an unrelated or missing container maps to no page");
+            DPPeekTrackPage(looseTab);
+            CHECK(DPPeekWebContentsUnder(hostA) == tabPage, "a tracked page without a view is never matched");
+
+            CHECK(DPPeekSourceWebContentsIn(trackWindow, hostB) == tabPage, "the source is the visible page outside the excluded Peek subtree");
+            CHECK(DPPeekSourceWebContentsIn(trackWindow, nil) != nil, "with nothing excluded some visible page is the source");
+            gActiveID = peekPage.identifier;
+            CHECK(DPPeekSourceWebContentsIn(trackWindow, nil) == peekPage, "the page matching the active tab wins among visible pages");
+            gActiveID = tabPage.identifier;
+            CHECK(DPPeekSourceWebContentsIn(trackWindow, nil) == tabPage, "the active tab's page wins whichever view it is in");
+            gActiveID = @"tab-1";
+            hostA.hidden = YES;
+            CHECK(DPPeekSourceWebContentsIn(trackWindow, hostB) == nil, "a hidden page is never the source");
+            CHECK(DPPeekSourceWebContentsIn(trackWindow, nil) == peekPage, "only the visible page remains");
+            hostA.hidden = NO;
+            NSWindow *elsewhere = MakeWindow(NSMakeRect(-27000, -29000, 600, 400));
+            CHECK(DPPeekSourceWebContentsIn(elsewhere, nil) == nil && DPPeekSourceWebContentsIn(nil, nil) == nil, "a window showing none of the pages has no source");
+            [elsewhere close];
+            [trackWindow close];
+        }
 
         DPPeekTestWindow *dragWindow = MakeWindow(NSMakeRect(-30000, -28000, 600, 400));
         NSUInteger (^zones)(NSWindow *) = ^NSUInteger(NSWindow *host) {

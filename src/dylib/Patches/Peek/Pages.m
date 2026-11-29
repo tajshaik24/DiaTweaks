@@ -2,6 +2,7 @@
 #import "Commands/GroupTabs/GroupTabs.h"
 #import "Patches/CommandBar/Tabs.h"
 #import <objc/message.h>
+#import <dlfcn.h>
 
 @interface DPPeekWarmSlot : NSObject
 @property (nonatomic, strong) id page;
@@ -14,10 +15,37 @@
 @implementation DPPeekWarmSlot
 @end
 
+static char DPPeekTopBandKey;
+
+// Chromium samples the top band once, while a warmed page is still hidden, so the colour is held until Dia's own view asks for it.
+@interface DPPeekTopBandCatcher : NSObject
+@property (nonatomic, strong) id color;
+@property (nonatomic) BOOL sampled;
+@property (nonatomic, weak) id delegate;
+@end
+
+@implementation DPPeekTopBandCatcher
+- (void)webContents:(id)webContents didSampleTopBandColor:(id)color shouldCrossfade:(BOOL)shouldCrossfade {
+    self.color = color;
+    self.sampled = YES;
+}
+@end
+
+static void DPPeekReplayTopBand(id page, DPPeekTopBandCatcher *catcher) {
+    if (!catcher.sampled || !catcher.delegate) return;
+    id delegate = catcher.delegate;
+    SEL sel = @selector(webContents:didSampleTopBandColor:shouldCrossfade:);
+    if ([delegate respondsToSelector:sel])
+        ((void (*)(id, SEL, id, id, BOOL))objc_msgSend)(delegate, sel, page, catcher.color, NO);
+}
+
 static NSMapTable *DPPeekFactories;
 static __weak id DPPeekLastFactory;
 static NSMapTable<NSWindow *, DPPeekWarmSlot *> *DPPeekWarmSlots;
 static char DPPeekWindowClosedKey;
+static NSHashTable *DPPeekKnownPages;
+static BOOL (*DPPeekNativePreloadEnabled)(void);
+static BOOL (*DPPeekNativePeekOpen)(NSWindow *window);
 NSTimeInterval DPPeekWarmIdle = 25;
 
 static void DPPeekSend(id object, SEL sel) {
@@ -28,8 +56,55 @@ static void DPPeekMarkNonTab(id page, BOOL nonTab) {
     if (page) objc_setAssociatedObject(page, NSSelectorFromString(@"dp_nonTabWebContents"), nonTab ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+void DPPeekTrackPage(id page) {
+    if (!page) return;
+    if (!DPPeekKnownPages) DPPeekKnownPages = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+    [DPPeekKnownPages addObject:page];
+}
+
+NSArray *DPPeekKnownWebContents(void) { return DPPeekKnownPages.allObjects ?: @[]; }
+
+static NSView *DPPeekNativeViewOf(id page) {
+    SEL sel = @selector(nativeView);
+    NSView *view = [page respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(page, sel) : nil;
+    return [view isKindOfClass:NSView.class] ? view : nil;
+}
+
+id DPPeekWebContentsUnder(NSView *container) {
+    if (!container) return nil;
+    for (id page in DPPeekKnownWebContents()) {
+        NSView *view = DPPeekNativeViewOf(page);
+        if (view && [view isDescendantOf:container]) return page;
+    }
+    return nil;
+}
+
+id DPPeekSourceWebContentsIn(NSWindow *window, NSView *excludingSubtree) {
+    NSView *root = window.contentView;
+    if (!root) return nil;
+    NSString *active = DPActiveTabID(window);
+    id fallback = nil;
+    for (id page in DPPeekKnownWebContents()) {
+        NSView *view = DPPeekNativeViewOf(page);
+        if (!view || ![view isDescendantOf:root] || view.isHiddenOrHasHiddenAncestor) continue;
+        if (excludingSubtree && [view isDescendantOf:excludingSubtree]) continue;
+        NSString *pageID = DPPageID(page);
+        if (active && [pageID isEqual:active]) return page;
+        if (!fallback) fallback = page;
+    }
+    return fallback;
+}
+
+void DPPeekRegisterNativePreload(BOOL (*isEnabled)(void), BOOL (*hasOpenNativePeek)(NSWindow *window)) {
+    DPPeekNativePreloadEnabled = isEnabled;
+    DPPeekNativePeekOpen = hasOpenNativePeek;
+}
+
+BOOL DPPeekNativePreloadOn(void) { return DPPeekNativePreloadEnabled && DPPeekNativePreloadEnabled(); }
+
 static void DPPeekRemember(id factory, id page) {
     if (!page) return;
+    DPPeekTrackPage(page);
     [DPPeekFactories setObject:factory forKey:page];
     DPPeekLastFactory = factory;
 }
@@ -46,21 +121,46 @@ static id DPBrowser_create(id self, SEL _cmd, id configuration) {
     return page;
 }
 
+static void DPPage_setTopBandColorDelegate(id self, SEL _cmd, id delegate) {
+    DPCallOriginal(DPPage_setTopBandColorDelegate, self, delegate);
+    DPPeekTopBandCatcher *catcher = DPGet(self, &DPPeekTopBandKey);
+    if (!catcher || delegate == catcher) return;
+    if (!delegate) return DPSet(self, &DPPeekTopBandKey, nil);
+    catcher.delegate = delegate;
+    DPPeekReplayTopBand(self, catcher);
+}
+
 static void DPPage_attach(id self, SEL _cmd, NSView *host) {
     DPPeekCard *peek = DPPeekCardForPage(self);
     BOOL ownHost = peek && host == peek.host;
     if (peek && !ownHost) [peek handOverTo:host attach:^{ DPCallOriginal(DPPage_attach, self, host); }];
     else DPCallOriginal(DPPage_attach, self, host);
+    // The warm host's catcher has nothing to do once the page sits in Dia's own pane and Dia has subscribed to its colour.
+    DPPeekTopBandCatcher *catcher = DPGet(self, &DPPeekTopBandKey);
+    if (catcher.delegate) {
+        DPSet(self, &DPPeekTopBandKey, nil);
+        DPPeekReplayTopBand(self, catcher);
+    }
     if (!ownHost && DPPeek.on && host.window && DPPeekHasCards()) DPPeekSyncTabs(host.window);
 }
 
-// Restored tabs' pages skip the hooked createWebContents, so they fall back to the window's browser for the profile in front.
-static id DPPeekFactoryFor(id source, NSWindow *window) {
-    if (!source) return nil;
-    return [DPPeekFactories objectForKey:source] ?: DPBrowserOfWindow(window) ?: DPPeekLastFactory;
+// Looked up at run time so a harness that doesn't link GroupTabs still builds.
+static id DPPeekBrowserOfContents(id page) {
+    static id (*browserOf)(id);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ browserOf = dlsym(RTLD_DEFAULT, "DPBrowserOfContents"); });
+    return browserOf ? browserOf(page) : nil;
 }
 
-BOOL DPPeekCanOpen(id source) { return DPPeekFactoryFor(source, NSApp.keyWindow) != nil; }
+static NSWindow *DPPeekWindowOf(id page) { return DPPeekNativeViewOf(page).window ?: NSApp.keyWindow; }
+
+// Restored tabs' pages skip the hooked createWebContents, so they fall back to the browser that owns them, then to the one in front.
+static id DPPeekFactoryFor(id source, NSWindow *window) {
+    if (!source) return nil;
+    return [DPPeekFactories objectForKey:source] ?: DPPeekBrowserOfContents(source) ?: DPBrowserOfWindow(window) ?: DPPeekLastFactory;
+}
+
+BOOL DPPeekCanOpen(id source) { return DPPeekFactoryFor(source, DPPeekWindowOf(source)) != nil; }
 
 BOOL DPPeekShows(id page) {
     DPPeekCard *peek = DPPeekCardForPage(page);
@@ -74,7 +174,7 @@ void DPPeekLoad(id page, NSURL *url) {
 }
 
 NSURL *DPPeekSearchURL(id page, NSString *text) {
-    id factory = DPPeekFactoryFor(page, NSApp.keyWindow);
+    id factory = DPPeekFactoryFor(page, DPPeekWindowOf(page));
     id context = [factory respondsToSelector:@selector(preferences)] ? factory : DPValueForKey(factory, @"context");
     id preferences = DPValueForKey(context, @"preferences");
     id engine = [preferences respondsToSelector:@selector(getDefaultSearchEngine)] ? ((id (*)(id, SEL))objc_msgSend)(preferences, @selector(getDefaultSearchEngine)) : nil;
@@ -126,6 +226,7 @@ static void DPPeekCloseWhenBlank(id page, int checks) {
 
 static void DPPeekDiscard(id page, NSView *host) {
     if (!page) return;
+    DPSet(page, &DPPeekTopBandKey, nil);
     DPPeekDetach(page, host);
     DPPeekLoad(page, [NSURL URLWithString:@"about:blank"]);
     DPPeekCloseWhenBlank(page, 40);
@@ -177,6 +278,11 @@ static id DPPeekMakePage(NSWindow *window, id source, void (^attach)(id page)) {
     DPPeekMarkNonTab(page, YES);
     DPPeekSend(page, @selector(bootstrapRendering));
     attach(page);
+    if ([page respondsToSelector:@selector(setTopBandColorDelegate:)]) {
+        DPPeekTopBandCatcher *catcher = [DPPeekTopBandCatcher new];
+        DPSet(page, &DPPeekTopBandKey, catcher);
+        ((void (*)(id, SEL, id))objc_msgSend)(page, @selector(setTopBandColorDelegate:), catcher);
+    }
     DPPeekSend(page, @selector(bootstrapRenderingComplete));
     return page;
 }
@@ -193,12 +299,15 @@ static void DPPeekArmCool(NSWindow *window, DPPeekWarmSlot *slot) {
     });
 }
 
+// Another tab's page may belong to another profile, so only the source it was warmed for, or a caller naming none, can take it.
+static BOOL DPPeekWarmServes(DPPeekWarmSlot *slot, id source) { return !source || !slot.source || slot.source == source; }
+
 void DPPeekWarm(NSWindow *window, id source, NSURL *url) {
     if (!window || [DPGet(window, &DPPeekWindowClosedKey) boolValue]) return;
     if (DPPeekHasCards()) DPPeekSyncTabs(window);
     DPPeekWarmSlot *warm = [DPPeekWarmSlots objectForKey:window];
-    if ([url isEqual:warm.url]) return DPPeekArmCool(window, warm);
-    if (DPPeekCardIn(window)) return;
+    if ([url isEqual:warm.url] && DPPeekWarmServes(warm, source)) return DPPeekArmCool(window, warm);
+    if (DPPeekCardIn(window) || (DPPeekNativePeekOpen && DPPeekNativePeekOpen(window))) return;
     DPPeekCoolIn(window);
     __block NSView *host = nil;
     id page = DPPeekMakePage(window, source, ^(id page) { host = DPPeekWarmHost(window, page); });
@@ -220,6 +329,23 @@ static DPPeekWarmSlot *DPPeekTakeWarm(NSWindow *window) {
     if (slot) [DPPeekWarmSlots removeObjectForKey:window];
     return slot;
 }
+
+id DPPeekTakeWarmForSource(NSWindow *window, id source, NSURL *url) {
+    DPPeekWarmSlot *slot = DPPeekTakeWarm(window);
+    if (!slot) return nil;
+    if (![url isEqual:slot.url] || !DPPeekWarmServes(slot, source)) {
+        DPPeekDiscard(slot.page, slot.view);
+        return nil;
+    }
+    id page = slot.page;
+    DPPeekDetach(page, slot.view);
+    DPPeekMarkNonTab(page, NO);
+    return page;
+}
+
+id DPPeekTakeWarmForURL(NSWindow *window, NSURL *url) { return DPPeekTakeWarmForSource(window, nil, url); }
+
+void DPPeekDiscardPage(id page, NSView *host) { DPPeekDiscard(page, host); }
 
 void DPPeekCoolIn(NSWindow *window) {
     DPPeekWarmSlot *slot = DPPeekTakeWarm(window);
@@ -267,7 +393,7 @@ static void DPPeekOpenFrom(NSWindow *window, NSString *originTabID, NSURL *url, 
 void DPPeekOpen(NSWindow *window, NSString *originTabID, NSURL *url, NSPoint origin, id delegate, id source) {
     // Taken now, before releasing Shift can cool it.
     DPPeekWarmSlot *slot = DPPeekTakeWarm(window);
-    BOOL warm = slot && [url isEqual:slot.url] && slot.view.window == window;
+    BOOL warm = slot && [url isEqual:slot.url] && slot.view.window == window && DPPeekWarmServes(slot, source);
     id warmPage = warm ? slot.page : nil;
     NSView *warmHost = warm ? slot.view : nil;
     if (slot && !warm) DPPeekDiscard(slot.page, slot.view);
@@ -325,10 +451,14 @@ static NSURL *DPPeekLiveURL(NSObject *page) {
 @end
 
 void DPPeekInstallPages(void) {
+    static BOOL installed;
+    if (installed) return;
+    installed = YES;
     DPPeekFactories = [NSMapTable weakToWeakObjectsMapTable];
     DPHook(DPDiaBrowserContext, @selector(createWebContents:), (IMP)DPContext_create);
     DPHook(DPDiaBrowser, @selector(createWebContents:), (IMP)DPBrowser_create);
     DPHook(DPDiaWebContents, @selector(attachToPaneHostView:), (IMP)DPPage_attach);
+    DPHook(DPDiaWebContents, @selector(setTopBandColorDelegate:), (IMP)DPPage_setTopBandColorDelegate);
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         if (note.object) DPSet(note.object, &DPPeekWindowClosedKey, @YES);
         DPPeekCoolIn(note.object);

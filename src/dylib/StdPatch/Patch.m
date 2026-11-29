@@ -254,12 +254,20 @@ void DPMigrateSettings(NSUserDefaults *defaults) {
     if ([defaults boolForKey:@"peek"]) [defaults setBool:NO forKey:@"peek"];
 }
 
+// Dia 1.60 renamed the two Peek classes, so a tweak that needs the 1.59 name is satisfied by either.
+static BOOL DPHasRequiredClass(const char *name) {
+    if (objc_getClass(name)) return YES;
+    if (!strcmp(name, DPDiaPeekHostView)) return objc_getClass(DPDiaPeekHostView160) != Nil;
+    if (!strcmp(name, DPDiaPeekViewController)) return objc_getClass(DPDiaPeekViewController160) != Nil;
+    return NO;
+}
+
 void DPLoadPatches(void) {
     DPReadPatches(YES);
 
     for (NSUInteger i = 0; i < DPPatchCount; i++) {
         for (const char *const *name = DPPatches[i]->classes; name && *name; name++) {
-            if (!objc_getClass(*name)) {
+            if (!DPHasRequiredClass(*name)) {
                 DPPatches[i]->unavailable = YES;
                 break;
             }

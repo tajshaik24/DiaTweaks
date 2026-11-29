@@ -22,6 +22,10 @@
 #import "Patches/CommandBar/Tabs.h"
 #import "Patches/CommandBar/AutoPip.h"
 #import "Patches/Peek/Peek.h"
+#import "Patches/PeekAnimation/PeekAnimation.h"
+#import "Patches/PeekChat/PeekChat.h"
+#import "Patches/PeekTabIndicator/PeekTabIndicator.h"
+#import "Patches/PeekPreload/PeekPreload.h"
 #import "Patches/LittleDia/LittleDia.h"
 #import "Patches/UnloadTab/Pages.h"
 #import "Patches/UnloadTab/Recent.h"
@@ -229,6 +233,9 @@ BOOL DPSamplesProgressColors;
 BOOL DPPeekGenie(void) { return NO; }
 BOOL DPPeekShowsToolbar(void) { return YES; }
 NSArray<NSView *> *DPPeekSettingsRows(void) { return @[]; }
+double DPPeekSetting(NSString *key, double fallback) { return fallback; }
+NSView *DPPeekSwitchRow(NSString *title, NSString *detail, NSString *key, double fallback, void (*changed)(void)) { return [NSView new]; }
+NSView *DPPeekSliderRow(NSString *title, NSString *key, double fallback, double min, double max, double scale, NSString *unit, void (*changed)(void)) { return [NSView new]; }
 DPPatch DPPeekPinnedLinks = { .key = @"peekPinnedLinks", .title = @"Peek Pinned Links", .detail = @"", .symbol = @"eye", .tint = @"systemMintColor", .requires = @"peek" };
 
 #pragma mark - Global Test Harness State & Helpers
@@ -522,6 +529,7 @@ static void DPCombHoverCallback(bool hovered, void *context __attribute__((swift
 - (void)discard { self.discardCalls++; self.discarded = YES; }
 - (id)clone { return [self.class new]; }
 - (NSView *)createPaneHostView { return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)]; }
+- (void)setTopBandColorDelegate:(id)delegate {}
 - (void)attachToPaneHostView:(NSView *)host {}
 - (void)detachFromPaneHostView:(NSView *)host {}
 - (void)close {}
@@ -571,10 +579,16 @@ static void DPCombHoverCallback(bool hovered, void *context __attribute__((swift
 @property (nonatomic, strong) NSMenu *reusedMenu;
 @property (nonatomic) BOOL returnNilMenu;
 @property (nonatomic, strong) NSDictionary *contentViews;
+@property (nonatomic, copy) NSString *selectionStyle;
 @end
 @implementation DPCombTabView
 - (NSMenu *)menuForEvent:(NSEvent *)event { return self.returnNilMenu ? nil : self.reusedMenu; }
-- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"contentViews"] ? self.contentViews : nil; }
+- (id)safeSwiftValueForKey:(NSString *)key {
+    if ([key isEqualToString:@"contentViews"]) return self.contentViews;
+    if (self.selectionStyle && ([key isEqualToString:@"viewModel"] || [key isEqualToString:@"stateSubject"] || [key isEqualToString:@"currentValue"])) return self;
+    if ([key isEqualToString:@"selectionStyle"]) return self.selectionStyle;
+    return nil;
+}
 @end
 
 @interface DPCombTabContentController : NSObject
@@ -760,6 +774,29 @@ static void DPCombHoverCallback(bool hovered, void *context __attribute__((swift
 - (void)getExtractedContentForWebContents:(id)wc completion:(void (^)(NSDictionary *))c { if (c) c(@{}); }
 @end
 
+// The ivars the native Peek tweaks read off Dia's WorkspacePeekHostView and its controller.
+@interface DPCombPeekHost : NSView {
+  @public
+    NSView *transitionView, *cardView, *contentContainerView, *transitionSourceImageView;
+    NSRect expandedFrame, sourceRectInWindow;
+    CGFloat sourceCornerRadius, dismissalProgress;
+    BOOL expanded, isAnimating;
+}
+@end
+@implementation DPCombPeekHost
+@end
+
+@interface DPCombPeekController : NSViewController {
+  @public
+    BOOL hasPresented, isDismissing;
+}
+@end
+@implementation DPCombPeekController
+@end
+
+typedef enum { DPCombDia159 = 0, DPCombDia160, DPCombDia158 } DPCombDiaVersion;
+static DPCombDiaVersion gDiaVersion;
+
 static Class RegisterMockClass(Class superCls, const char *name) {
     Class existing = objc_getClass(name);
     if (existing) return existing;
@@ -852,6 +889,13 @@ static void RegisterAllMockDiaClasses(void) {
     RegisterMockClass(DPCombPageExtraction.class, DPDiaPageContentExtraction);
     RegisterMockClass(NSView.class, DPDiaWebsitePermissionPopover);
     RegisterMockClass(NSView.class, DPDiaSplitPane);
+    if (gDiaVersion == DPCombDia159) {
+        RegisterMockClass(DPCombPeekHost.class, DPDiaPeekHostView);
+        RegisterMockClass(DPCombPeekController.class, DPDiaPeekViewController);
+    } else if (gDiaVersion == DPCombDia160) {
+        RegisterMockClass(DPCombPeekHost.class, DPDiaPeekHostView160);
+        RegisterMockClass(DPCombPeekController.class, DPDiaPeekViewController160);
+    }
 }
 
 #pragma mark - Synthetic Multi-Hook Chain Verification Classes
@@ -1663,7 +1707,121 @@ static void TestClusterDLaunchFlagsAndCoveredTweaks(void) {
     gMockKeyWindow = nil;
 }
 
-#pragma mark - Test 6: Multi-Cluster Permutation & Pause/Resume Teardown Stress Under ASan/UBSan
+#pragma mark - Test 6: Native Peek Across Dia 1.58, 1.59, and 1.60
+
+static void TestNativePeekVersionContract(void) {
+    ResetAllPatchesOff();
+    DPPatch *anim = DPPatchNamed(@"peekAnimation");
+    DPPatch *chat = DPPatchNamed(@"peekChat");
+    DPPatch *preload = DPPatchNamed(@"peekPreload");
+    DPPatch *indicator = DPPatchNamed(@"peekTabIndicator");
+    Check(anim && chat && preload && indicator, @"all four native Peek patches are registered");
+
+    if (gDiaVersion == DPCombDia158) {
+        Check(!objc_getClass(DPDiaPeekHostView) && !objc_getClass(DPDiaPeekViewController) &&
+              !objc_getClass(DPDiaPeekHostView160) && !objc_getClass(DPDiaPeekViewController160),
+              @"Dia 1.58 mode registers neither 1.59 nor 1.60 Peek classes");
+        Check(!DPPeekKnowsHost(), @"DPPeekKnowsHost is NO when neither Peek class pair exists");
+        Check(anim->unavailable && chat->unavailable && preload->unavailable && indicator->unavailable,
+              @"all four native Peek tweaks mark unavailable on Dia 1.58");
+        Check(!anim->on && !chat->on && !preload->on && !indicator->on,
+              @"all four native Peek tweaks stay off on Dia 1.58");
+        return;
+    }
+
+    const char *expectedHost = gDiaVersion == DPCombDia160 ? DPDiaPeekHostView160 : DPDiaPeekHostView;
+    const char *expectedCtrl = gDiaVersion == DPCombDia160 ? DPDiaPeekViewController160 : DPDiaPeekViewController;
+    const char *otherHost = gDiaVersion == DPCombDia160 ? DPDiaPeekHostView : DPDiaPeekHostView160;
+    const char *otherCtrl = gDiaVersion == DPCombDia160 ? DPDiaPeekViewController : DPDiaPeekViewController160;
+    Check(objc_getClass(expectedHost) && objc_getClass(expectedCtrl) && !objc_getClass(otherHost) && !objc_getClass(otherCtrl),
+          @"only this Dia's Peek host and controller classes are registered");
+    Check(!strcmp(DPPeekHostViewName(), expectedHost) && !strcmp(DPPeekViewControllerName(), expectedCtrl),
+          @"DPPeekHostViewName and DPPeekViewControllerName resolve this Dia's classes");
+    Check(!anim->unavailable && !chat->unavailable && !preload->unavailable && !indicator->unavailable,
+          @"all four native Peek tweaks stay available on this Dia");
+    Check(DPPeekKnowsHost() && DPPeekHostClass == objc_getClass(expectedHost),
+          @"DPPeekKnowsHost binds this Dia's Peek host class");
+
+    DPPatch *patches[] = { anim, chat, preload, indicator };
+    for (int i = 0; i < 4; i++)
+        Check(patches[i]->verify(patches[i]) == nil, [NSString stringWithFormat:@"%@ verify passes while off", patches[i]->key]);
+
+    DPMockWindowBundle *b = BuildMockWindow(NO, YES, @"space-peek", @[ (id)NSColor.systemBlueColor.CGColor ]);
+    gMockWindows = @[ b.window ];
+    gMockKeyWindow = b.window;
+
+    // Give the window a selected tab whose context menu offers "Unpin", so DPPageInPinnedRow returns YES unless DPPageInPeek shields the page.
+    DPCombTabView *pinnedRow = [[objc_getClass(DPDiaTabView) alloc] initWithFrame:NSMakeRect(0, 0, 180, 32)];
+    pinnedRow.selectionStyle = @"selected";
+    NSMenu *pinMenu = [[NSMenu alloc] initWithTitle:@"Tab"];
+    [pinMenu addItemWithTitle:@"Unpin" action:@selector(terminate:) keyEquivalent:@""];
+    pinnedRow.reusedMenu = pinMenu;
+    [b.sidebarBody addSubview:pinnedRow];
+
+    DPCombWebContents *tabPage = [objc_getClass(DPDiaWebContents) new];
+    tabPage.url = [NSURL URLWithString:@"https://example.com/tab"];
+    tabPage.title = @"Origin Tab";
+    tabPage.nativeView = [[NSView alloc] initWithFrame:b.pageHost.bounds];
+    [b.pageHost addSubview:tabPage.nativeView];
+
+    DPCombPeekHost *host = [[objc_getClass(expectedHost) alloc] initWithFrame:b.pane.bounds];
+    host.wantsLayer = YES;
+    host->transitionView = [[NSView alloc] initWithFrame:host.bounds];
+    host->transitionView.wantsLayer = YES;
+    host->cardView = [[NSView alloc] initWithFrame:NSMakeRect(20, 20, 500, 400)];
+    host->cardView.wantsLayer = YES;
+    host->contentContainerView = [[NSView alloc] initWithFrame:host->cardView.bounds];
+    host->contentContainerView.wantsLayer = YES;
+    host->transitionSourceImageView = [[NSView alloc] initWithFrame:NSMakeRect(40, 40, 80, 20)];
+    host->transitionSourceImageView.wantsLayer = YES;
+    host->expandedFrame = NSMakeRect(20, 20, 500, 400);
+    host->sourceRectInWindow = NSMakeRect(40, 40, 80, 20);
+    host->sourceCornerRadius = 6;
+    host->expanded = YES;
+    [host->cardView addSubview:host->contentContainerView];
+    [host->transitionView addSubview:host->cardView];
+    [host addSubview:host->transitionView];
+    [host addSubview:host->transitionSourceImageView];
+
+    DPCombPeekController *ctrl = [objc_getClass(expectedCtrl) new];
+    ctrl.view = host;
+    ctrl->hasPresented = YES;
+    host.nextResponder = ctrl;
+
+    DPCombWebContents *peekPage = [objc_getClass(DPDiaWebContents) new];
+    peekPage.url = [NSURL URLWithString:@"https://example.org/peek"];
+    peekPage.title = @"Peek Page";
+    peekPage.nativeView = [[NSView alloc] initWithFrame:host->contentContainerView.bounds];
+    [host->contentContainerView addSubview:peekPage.nativeView];
+
+    SetPatchImmediate(@"peekAnimation", YES, YES);
+    SetPatchImmediate(@"peekChat", YES, YES);
+    SetPatchImmediate(@"peekPreload", YES, YES);
+    SetPatchImmediate(@"peekTabIndicator", YES, YES);
+
+    [b.pane addSubview:host];
+    [host layout];
+    DPDrainMainQueue(0.02);
+
+    Check(DPPeekMountedCount >= 1 && DPPeekDimFor(host, NO) != nil, @"PeekAnimation mounts and dims this Dia's Peek host");
+    Check(DPPageInPinnedRow(b.window, tabPage) && !DPPageInPinnedRow(b.window, peekPage),
+          @"DPPageInPeek shields pages inside this Dia's Peek host while the selected pinned tab still matches");
+    Check(anim->verify(anim) == nil, @"peekAnimation verify passes while on with a mounted Peek host");
+    Check(chat->verify(chat) == nil, @"peekChat verify passes while on with a mounted Peek host");
+    Check(preload->verify(preload) == nil, @"peekPreload verify passes while on with a mounted Peek host");
+    Check(indicator->verify(indicator) == nil, @"peekTabIndicator verify passes while on with a mounted Peek host");
+
+    [host removeFromSuperview];
+    ResetAllPatchesOff();
+    Check(anim->verify(anim) == nil && chat->verify(chat) == nil && preload->verify(preload) == nil && indicator->verify(indicator) == nil,
+          @"all four native Peek tweaks verify cleanly after turning off");
+
+    [b.window close];
+    gMockWindows = nil;
+    gMockKeyWindow = nil;
+}
+
+#pragma mark - Test 7: Multi-Cluster Permutation & Pause/Resume Teardown Stress Under ASan/UBSan
 
 static uint32_t gSeed = 0xD1A57AB1u;
 static uint32_t NextRand(void) {
@@ -1679,7 +1837,8 @@ static void TestPermutationAndPauseStress(void) {
         @"squareSidebarCorners", @"profileColorPicker", @"privateWindowTheme",
         @"windowMaterial", @"translucentSidebar", @"hidePinnedTabBorder",
         @"hideTabGroupBackground", @"unloadTab", @"groupTabsByDomain",
-        @"collapsePinned", @"compactTabRows", @"commandBar", @"peek"
+        @"collapsePinned", @"compactTabRows", @"commandBar", @"peek",
+        @"peekAnimation", @"peekChat", @"peekPreload", @"peekTabIndicator"
     ];
 
     @autoreleasepool {
@@ -1715,7 +1874,7 @@ static void TestPermutationAndPauseStress(void) {
             for (NSString *key in stressKeys) {
                 if ((NextRand() & 3u) == 0) {
                     DPPatch *p = DPPatchNamed(key);
-                    if (p) SetPatchImmediate(key, !p->on, YES);
+                    if (p && !p->unavailable) SetPatchImmediate(key, !p->on, YES);
                 }
             }
             [norm.sidebarController viewWillLayout];
@@ -1759,7 +1918,11 @@ static void TestPermutationAndPauseStress(void) {
 
 #pragma mark - Main
 
-int main(void) {
+int main(int argc, const char *argv[]) {
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--dia-1-60")) gDiaVersion = DPCombDia160;
+        else if (!strcmp(argv[i], "--dia-1-58")) gDiaVersion = DPCombDia158;
+    }
     @autoreleasepool {
         unsetenv("DIATWEAKS_DOMAIN");
         [NSApplication sharedApplication];
@@ -1827,6 +1990,7 @@ int main(void) {
         DPRunTest(TestClusterBThemeMaterialTint);
         DPRunTest(TestClusterCMenusOverlaysAndLayout);
         DPRunTest(TestClusterDLaunchFlagsAndCoveredTweaks);
+        DPRunTest(TestNativePeekVersionContract);
         DPRunTest(TestPermutationAndPauseStress);
     }
     if (gFailures) {

@@ -5,11 +5,14 @@
 #import "StdPatch/StdPatch.h"
 #import "Settings/Settings.h"
 
-extern DPPatch DPPeek, DPLittleDia;
+extern DPPatch DPPeek, DPPeekAnimation, DPLittleDia;
 double DPPeekDarkness(void);
 double DPPeekResponse(void);
 BOOL DPPeekGenie(void);
 BOOL DPPeekShowsToolbar(void);
+double DPNativePeekDarkness(void);
+double DPNativePeekResponse(void);
+BOOL DPNativePeekGenie(void);
 NSSize DPLittleDiaSize(void);
 
 static NSString *gDomain;
@@ -359,6 +362,16 @@ static void DPCheckManifest(void) {
     expect(byKey[@"peek"] && ![byKey[@"peek"][@"defaultOn"] boolValue], @"Peek is off by default");
     expectEqual([byKey[@"peek"][@"settings"] valueForKey:@"key"], (@[ @"peekToolbar", @"peekGenie", @"peekDarkness", @"peekSpeed" ]), @"Peek declares four settings");
     expectEqual(byKey[@"peek"][@"settings"][0], (@{ @"key" : @"peekToolbar", @"type" : @"bool", @"default" : @YES, @"min" : NSNull.null, @"max" : NSNull.null }), @"Peek's switch has no range");
+    expect(byKey[@"peekAnimation"] && ![byKey[@"peekAnimation"][@"defaultOn"] boolValue] && byKey[@"peekAnimation"][@"requires"] == NSNull.null, @"Genie Animation for Peek is built in, off by default and doesn't need Peek");
+    expectEqual([byKey[@"peekAnimation"][@"settings"] valueForKey:@"key"], (@[ @"nativePeekGenie", @"nativePeekDarkness", @"nativePeekSpeed" ]), @"Genie Animation for Peek declares three settings");
+    expectEqual(byKey[@"peekAnimation"][@"settings"], (@[ @{ @"key" : @"nativePeekGenie", @"type" : @"bool", @"default" : @YES, @"min" : NSNull.null, @"max" : NSNull.null },
+                                                         @{ @"key" : @"nativePeekDarkness", @"type" : @"number", @"default" : @0.45, @"min" : @0, @"max" : @1 },
+                                                         @{ @"key" : @"nativePeekSpeed", @"type" : @"number", @"default" : @0.9, @"min" : @0.25, @"max" : @3 } ]),
+                @"with their ranges");
+    for (NSString *key in @[ @"peekChat", @"peekPreload", @"peekTabIndicator" ]) {
+        expect(byKey[key] && ![byKey[key][@"defaultOn"] boolValue] && byKey[key][@"requires"] == NSNull.null, [key stringByAppendingString:@" is built in, off by default and doesn't need Peek"]);
+        expectEqual(byKey[key][@"settings"], @[], [key stringByAppendingString:@" has no settings of its own"]);
+    }
     expectEqual([byKey[@"littleDia"][@"settings"] valueForKey:@"key"], (@[ @"littleDiaWidth", @"littleDiaHeight" ]), @"Little Dia declares its size");
     NSMutableArray<NSString *> *commandBarKeys = [NSMutableArray new];
     for (NSString *key in @[ @"commandBar", @"commandBarBlur", @"commandBarDarken", @"commandBarShadow" ])
@@ -368,6 +381,9 @@ static void DPCheckManifest(void) {
     expect(DPPeekDarkness() == DPDeclared(&DPPeek, @"peekDarkness")->defaultNumber, @"Peek's declared darkness is what it uses");
     expect(fabs(DPPeekResponse() - 0.24 / DPDeclared(&DPPeek, @"peekSpeed")->defaultNumber) < 1e-9, @"and its declared speed");
     expect(DPPeekGenie() == DPDeclared(&DPPeek, @"peekGenie")->defaultBool && DPPeekShowsToolbar() == DPDeclared(&DPPeek, @"peekToolbar")->defaultBool, @"and its two switches");
+    expect(DPNativePeekDarkness() == DPDeclared(&DPPeekAnimation, @"nativePeekDarkness")->defaultNumber, @"Genie Animation for Peek's declared darkness is what it uses");
+    expect(fabs(DPNativePeekResponse() - 0.24 / DPDeclared(&DPPeekAnimation, @"nativePeekSpeed")->defaultNumber) < 1e-9, @"and its declared speed");
+    expect(DPNativePeekGenie() == DPDeclared(&DPPeekAnimation, @"nativePeekGenie")->defaultBool, @"and its switch");
     expect(DPLittleDiaSize().width == DPDeclared(&DPLittleDia, @"littleDiaWidth")->defaultNumber && DPLittleDiaSize().height == DPDeclared(&DPLittleDia, @"littleDiaHeight")->defaultNumber,
            @"and Little Dia's declared size");
 }
@@ -596,6 +612,9 @@ int main(void) {
         [defaults setDouble:24.0 / 100 forKey:@"commandBarDarkness"];
         [defaults setDouble:12 forKey:@"windowCornerRadius"];
         [defaults setDouble:0 forKey:@"peekGenie"];
+        [defaults setDouble:0 forKey:@"nativePeekGenie"];
+        [defaults setDouble:0.8 forKey:@"nativePeekDarkness"];
+        [defaults setDouble:1.5 forKey:@"nativePeekSpeed"];
         [defaults setBool:YES forKey:@"commandBarBlurWindow"];
         [defaults setObject:@"--foo=bar --baz" forKey:@"launchFlagsArgs"];
         [defaults setObject:@7 forKey:@"savePageAsShortcut"];
@@ -604,15 +623,15 @@ int main(void) {
         exported = DPParse(populated);
         NSDictionary *settings = exported[@"settings"];
         expectEqual(settings, (@{ @"commandBarPosition" : @"window", @"compactTabRowsSize" : @"small", @"pinTabShortcutKey" : @{}, @"undoCloseTabShortcut" : custom,
-                                  @"commandBarDarkness" : @0.24, @"windowCornerRadius" : @12, @"peekGenie" : @NO, @"commandBarBlurWindow" : @YES,
-                                  @"launchFlagsArgs" : @"--foo=bar --baz" }), @"settings export what was saved, a cleared shortcut as {}, and skip what is malformed");
+                                  @"commandBarDarkness" : @0.24, @"windowCornerRadius" : @12, @"peekGenie" : @NO, @"nativePeekGenie" : @NO, @"nativePeekDarkness" : @0.8,
+                                  @"nativePeekSpeed" : @1.5, @"commandBarBlurWindow" : @YES, @"launchFlagsArgs" : @"--foo=bar --baz" }), @"settings export what was saved, a cleared shortcut as {}, and skip what is malformed");
         for (NSString *key in DPExcludedKeys()) expect(!settings[key] && !exported[@"tweaks"][key], [key stringByAppendingString:@" isn't exported"]);
         expect([[[NSString alloc] initWithData:populated encoding:NSUTF8StringEncoding] containsString:@"\"commandBarDarkness\" : 0.24,"], @"a saved fraction exports without float noise");
 
         [defaults removeObjectForKey:@"savePageAsShortcut"];
         [defaults removeObjectForKey:@"littleDiaWidth"];
         for (NSString *key in @[ @"commandBar", @"windowCorners", @"commandBarPosition", @"compactTabRowsSize", @"pinTabShortcutKey", @"undoCloseTabShortcut", @"commandBarDarkness",
-                                 @"windowCornerRadius", @"peekGenie", @"commandBarBlurWindow", @"launchFlagsArgs" ])
+                                 @"windowCornerRadius", @"peekGenie", @"nativePeekGenie", @"nativePeekDarkness", @"nativePeekSpeed", @"commandBarBlurWindow", @"launchFlagsArgs" ])
             [defaults removeObjectForKey:key];
         DPConfigImport *restored = DPImportConfigData(populated, NO, NULL);
         expect(restored && restored.appliedCount == DPPatchCount - 1 + settings.count, @"importing an export applies every tweak and setting");
@@ -621,6 +640,8 @@ int main(void) {
         expectEqual([defaults objectForKey:@"pinTabShortcutKey"], @{}, @"a cleared shortcut comes back cleared");
         expectEqual([defaults objectForKey:@"undoCloseTabShortcut"], custom, @"a custom shortcut comes back");
         expect([defaults doubleForKey:@"commandBarDarkness"] == 0.24 && [defaults doubleForKey:@"windowCornerRadius"] == 12, @"numbers come back");
+        expect([defaults doubleForKey:@"nativePeekDarkness"] == 0.8 && [defaults doubleForKey:@"nativePeekSpeed"] == 1.5 && ![defaults boolForKey:@"nativePeekGenie"],
+               @"Genie Animation for Peek's three settings come back");
         expectEqual(DPExportConfigJSON(NULL), populated, @"an export of the import is the same bytes");
 
         DPCheckImport(defaults);

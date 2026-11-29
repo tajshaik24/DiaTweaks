@@ -1,4 +1,5 @@
 #import "TurnOffAI.h"
+#import "Patches/HideSetupSuggestions/HideSetupSuggestions.h"
 
 #define DPDiaShortcutsPane     "_TtC11Preferences45KeyboardShortcutsPreferencePaneViewController"
 #define DPDiaPreferencesTable  "_TtC11Preferences20PreferencesTableView"
@@ -191,15 +192,18 @@ static void DPFindAIRows(NSTableView *table) {
     if (changed) DPBarOf(table).needsLayout = YES;
 }
 
+// "Upgrade Chat" is both an AI row and a setup row, so every hidden row is walked once, at the height Dia gives it uncollapsed.
 CGFloat DPHiddenSuggestionsHeight(NSView *suggestions) {
-    if (!DPTurnOffAI.on) return 0;
+    if (!DPTurnOffAI.on && !DPHideSetupSuggestions.on) return 0;
     NSTableView *table = DPFirstOfClass(suggestions, NSTableView.class);
-    __block CGFloat height = 0;
-    id<NSTableViewDelegate> delegate = table.delegate;
-    BOOL asks = [delegate respondsToSelector:@selector(tableView:heightOfRow:)];
-    [DPGet(table, &DPAIRowsKey) enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
-        height += asks ? [delegate tableView:table heightOfRow:row] : table.rowHeight;
-    }];
+    if (!table || table.numberOfRows <= 0) return 0;
+    NSIndexSet *aiRows = DPTurnOffAI.on ? DPGet(table, &DPAIRowsKey) : nil;
+    CGFloat height = 0;
+    for (NSInteger row = 0; row < table.numberOfRows; row++) {
+        BOOL ai = [aiRows containsIndex:(NSUInteger)row];
+        BOOL setup = DPHideSetupSuggestions.on && DPIsCollapsedSetupRow(table, row);
+        if (ai || setup) height += DPUncollapsedSuggestionRowHeight(table, row);
+    }
     return height;
 }
 

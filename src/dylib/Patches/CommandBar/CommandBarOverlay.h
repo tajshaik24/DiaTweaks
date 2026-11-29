@@ -59,6 +59,7 @@ void DPShowShade(DPCommandBarOverlay *overlay);
 id DPDismiss(DPCommandBarOverlay *overlay, BOOL closing);
 void DPCancelCommandBar(DPCommandBarOverlay *overlay);
 void DPCloseBarTab(NSWindow *window, id tab);
+void DPNoteFrontTab(NSWindow *window);
 id DPWatchKeys(DPCommandBarOverlay *overlay);
 void DPWatch(DPCommandBarOverlay *overlay);
 NSMutableSet<NSString *> *DPSplits(NSWindow *window);

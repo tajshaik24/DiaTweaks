@@ -60,6 +60,7 @@ static void DPMakeSpare(void) {
     if (!DPSpareAttempts) DPSpareAttempts = [NSMapTable weakToStrongObjectsMapTable];
     [DPSpareAttempts setObject:@(CACurrentMediaTime() + 1) forKey:window];
     DPWanted = NO;
+    DPNoteFrontTab(window);
     DPExpectNewTab(window);
     __weak NSResponder *typing = window.firstResponder;
     // sendAction: bypasses menu/shortcut PiP hooks, so hold PiP explicitly.

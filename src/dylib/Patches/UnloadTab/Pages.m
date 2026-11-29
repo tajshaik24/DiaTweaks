@@ -34,7 +34,7 @@ static Class DPPeekCardClass(void) {
 static BOOL DPIsNonTabContainer(NSView *view) {
     Class peekCard = DPPeekCardClass();
     if (peekCard && [view isKindOfClass:peekCard]) return YES;
-    if (DPIsKind(view, DPDiaAssistantPanel) || DPIsKind(view, DPDiaPopover)) return YES;
+    if (DPIsKind(view, DPDiaAssistantPanel) || DPIsKind(view, DPDiaPopover) || DPIsKind(view, DPPeekHostViewName())) return YES;
     NSString *name = NSStringFromClass(view.class);
     return [name containsString:@"ExtensionSidePanel"] || [name containsString:@"AssistantPanel"];
 }
@@ -46,9 +46,10 @@ static BOOL DPIsNonTabPage(id page) {
     NSView *view = ((NSView *(*)(id, SEL))objc_msgSend)(page, @selector(nativeView));
     if (![view isKindOfClass:NSView.class]) return NO;
     BOOL sawPane = NO;
+    // Past the pane too: Dia's own Peek mounts a pane of its own inside its host, and that page is no tab's.
     for (NSView *up = view; up; up = up.superview) {
         if (DPIsNonTabContainer(up)) return YES;
-        if (DPIsKind(up, DPDiaContentPane)) { sawPane = YES; break; }
+        if (DPIsKind(up, DPDiaContentPane)) sawPane = YES;
     }
     return view.window != nil && !sawPane;
 }
@@ -67,7 +68,7 @@ static BOOL DPRecordPagePane(id page) {
             DPForgetPage(page);
             return NO;
         }
-        if (DPIsKind(up, DPDiaContentPane)) { pane = up; break; }
+        if (!pane && DPIsKind(up, DPDiaContentPane)) pane = up;
     }
     NSString *paneID = pane ? DPUUIDsIn([DPSwiftValue(pane, @"contentPaneID") description]).firstObject : nil;
     if (!paneID) return NO;

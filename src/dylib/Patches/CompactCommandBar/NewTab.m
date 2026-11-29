@@ -7,7 +7,7 @@ BOOL DPTrimsPanel(NSView *panel) {
 }
 
 static void DPAssistantPanel_setFrameSize(NSView *self, SEL _cmd, NSSize size) {
-    BOOL active = DPCompactCommandBar.on || DPTurnOffAI.on;
+    BOOL active = DPTrimsSuggestions();
     if (!active && !DPGet(self, &DPFullSizeKey) && !DPTrim(self))
         return DPCallOriginal(DPAssistantPanel_setFrameSize, self, size);
     NSValue *full = DPDiaValue(self, &DPFullSizeKey, [NSValue valueWithSize:size]);

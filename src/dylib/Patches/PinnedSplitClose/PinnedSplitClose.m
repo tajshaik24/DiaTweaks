@@ -37,23 +37,25 @@ static NSUInteger DPStoredCount(id object, const char *name) {
     return count > 0 && count < 1024 ? (NSUInteger)count : 0;
 }
 
-// A multi-payload enum with a 16-byte payload keeps the payload first and its tag last, so the first 16 bytes are the UUID in every case.
-static NSString *DPUUIDIvar(id object, const char *name) {
-    Ivar ivar = object ? class_getInstanceVariable(object_getClass(object), name) : NULL;
-    if (!ivar || ivar_getOffset(ivar) + 16 > (ptrdiff_t)class_getInstanceSize(object_getClass(object))) return nil;
-    const uint8_t *bytes = (const uint8_t *)(__bridge void *)object + ivar_getOffset(ivar);
-    return [NSString stringWithFormat:@"%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]];
+// tabID and itemID wrap Swift Strings (or TabItem.ID.tab(<UUID>)), never raw 16-byte UUID bytes.
+static NSString *DPTabUUID(id object, NSString *key) {
+    NSString *text = [DPSwiftValue(object, key) description];
+    return text.length ? DPUUIDsIn(text.uppercaseString).firstObject : nil;
+}
+
+static NSUInteger DPPaneControllerCount(id controller) {
+    id controllers = DPSwiftValue(controller, @"contentControllers");
+    if ([controllers respondsToSelector:@selector(count)]) return [controllers count];
+    return DPStoredCount(controller, "contentControllers");
 }
 
 static BOOL DPPaneIsPinned(NSView *pane) {
     __attribute__((objc_precise_lifetime)) id attributes = DPAttributes(pane);
-    BOOL *pinned = DPIvar(attributes, "isInFavoritesOrPinnedContainer");
+    BOOL *pinned = DPPinnedIvar(attributes);
     return pinned && *pinned;
 }
 
-static NSString *DPPaneTabID(NSView *pane) { return DPUUIDIvar(DPViewModelDelegate(pane), "tabID"); }
+static NSString *DPPaneTabID(NSView *pane) { return DPTabUUID(DPViewModelDelegate(pane), @"tabID"); }
 
 static BOOL DPSameID(NSString *one, NSString *other) {
     return one && other && [one caseInsensitiveCompare:other] == NSOrderedSame;
@@ -66,36 +68,61 @@ static BOOL DPPaneIsSplit(NSView *pane) {
 }
 
 // Rows and top tabs hold one TabContentView per pane, tiles one controller per pane; only the item holding the front tab is what ⌘W means.
+// Without an active tab, the selected split is the one in front, and any other selected item means the front tab isn't a pinned split.
 static NSView *DPFocusedPinnedSplit(NSWindow *window) {
     if (!window) return nil;
     NSString *active = DPActiveTabID(window);
-    NSView *onlyRow = nil, *onlyTile = nil;
-    NSUInteger rows = 0, tiles = 0;
+    NSView *onlyRow = nil, *onlyTile = nil, *selectedSplit = nil;
+    NSUInteger rows = 0, tiles = 0, selectedSplits = 0;
+    BOOL otherSelected = NO;
     for (NSView *tab in DPFindViews(DPDiaTabView)) {
         if (tab.window != window || tab.isHiddenOrHasHiddenAncestor) continue;
         NSArray<NSView *> *panes = DPViewsIn(tab, DPDiaTabContentView);
-        if (panes.count < 2) continue;
-        BOOL pinned = NO, focused = DPSameID(DPUUIDIvar(DPViewModelDelegate(tab), "tabID"), active);
+        BOOL selected = DPStateSelected(DPTabState(tab));
+        if (panes.count < 2) {
+            if (selected) otherSelected = YES;
+            continue;
+        }
+        BOOL pinned = NO;
+        BOOL focused = DPSameID(DPTabUUID(DPViewModelDelegate(tab), @"tabID") ?: DPTabUUID(DPSwiftValue(tab, @"viewModel"), @"tabID"), active);
         for (NSView *pane in panes) {
             if (DPPaneIsPinned(pane)) pinned = YES;
             if (DPSameID(DPPaneTabID(pane), active)) focused = YES;
         }
-        if (!pinned) continue;
+        if (!pinned) {
+            if (selected) otherSelected = YES;
+            continue;
+        }
         if (focused) return tab;
+        if (selected) {
+            selectedSplit = tab;
+            selectedSplits++;
+        }
         rows++;
         onlyRow = tab;
     }
     for (NSView *tile in DPFindViews(DPDiaPinnedTab)) {
         if (tile.window != window || tile.isHiddenOrHasHiddenAncestor) continue;
+        BOOL selected = DPStateSelected(DPTabState(tile));
         id controller = DPViewModelDelegate(tile);
-        if (DPStoredCount(controller, "contentControllers") < 2) continue;
+        NSString *itemDesc = [DPSwiftValue(controller, @"itemID") description];
         // A folder's itemID carries a group UUID, which is never a tab's.
-        if ([[[DPSwiftValue(controller, @"itemID") description] lowercaseString] containsString:@"group"]) continue;
-        if (DPSameID(DPUUIDIvar(controller, "itemID"), active)) return tile;
+        if (DPPaneControllerCount(controller) < 2 || [itemDesc.lowercaseString containsString:@"group"]) {
+            if (selected) otherSelected = YES;
+            continue;
+        }
+        NSString *itemUUID = itemDesc.length ? DPUUIDsIn(itemDesc.uppercaseString).firstObject : nil;
+        if (DPSameID(itemUUID, active)) return tile;
+        if (selected) {
+            selectedSplit = tile;
+            selectedSplits++;
+        }
         tiles++;
         onlyTile = tile;
     }
     if (active) return nil;
+    if (selectedSplits == 1) return selectedSplit;
+    if (selectedSplits > 1 || otherSelected) return nil;
     if (rows == 1 && !tiles) return onlyRow;
     return tiles == 1 && !rows ? onlyTile : nil;
 }
@@ -104,6 +131,13 @@ static NSView *DPFocusedPinnedSplit(NSWindow *window) {
 static BOOL DPCloseItem(NSView *item) {
     NSMenu *menu = DPTabContextMenu(item);
     NSMenuItem *close = [menu itemWithTitle:@"Close"];
+    // Other locales title it differently, but it is always the one bound to ⌘W.
+    for (NSMenuItem *entry in close ? @[] : menu.itemArray) {
+        if (entry.submenu || ![entry.keyEquivalent.lowercaseString isEqualToString:@"w"]) continue;
+        if ((entry.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) != NSEventModifierFlagCommand) continue;
+        close = entry;
+        break;
+    }
     if (!close || close.hidden || !close.enabled) return NO;
     [menu performActionForItemAtIndex:[menu indexOfItem:close]];
     return YES;
@@ -113,7 +147,11 @@ static BOOL DPOverlayOnTop(NSWindow *window) {
     if (window.attachedSheet) return YES;
     for (NSView *sub in window.contentView.subviews)
         if (DPIsKind(sub, "DPCommandBarOverlay") && !sub.isHiddenOrHasHiddenAncestor) return YES;
-    return DPFindView(window.contentView, ^BOOL(NSView *view) { return DPIsKind(view, "DPPeekCard") && !view.isHiddenOrHasHiddenAncestor; }) != nil;
+    // Dia 1.59 and later draw their own Peek in a host view.
+    return DPFindView(window.contentView, ^BOOL(NSView *view) {
+        return !view.isHiddenOrHasHiddenAncestor && (DPIsKind(view, "DPPeekCard") || DPIsKind(view, "_TtC15TabPresentation12PeekHostView")
+                                                      || DPIsKind(view, "_TtC15TabPresentation21WorkspacePeekHostView"));
+    }) != nil;
 }
 
 static void DPWindowController_closeFocusedContent(id self, SEL _cmd, id sender) {
@@ -200,11 +238,29 @@ static NSString *DPVerifyPinnedSplitClose(DPPatch *patch) {
     if (!DPIsHooked(objc_getClass(DPDiaTabContentView), @selector(layout), (IMP)DPContent_layout))
         return @"tab content layout does not reach the tweak";
     for (NSView *content in DPFindViews(DPDiaTabContentView)) {
-        if (content.needsLayout || !DPPaneIsPinned(content) || !DPPaneIsSplit(content)) continue;
+        if (content.needsLayout) continue;
+        __attribute__((objc_precise_lifetime)) id attributes = DPAttributes(content);
+        if (attributes && !DPPinnedIvar(attributes)) return @"can't tell which tabs are pinned";
+        if (!DPPaneIsPinned(content) || !DPPaneIsSplit(content)) continue;
         NSImageView *icon = DPIconView(content);
         if (!icon) continue;
         if (patch->on && !icon.image) return @"a pinned split pane has no icon";
         if (!patch->on && DPGet(icon, &DPOriginalIconKey)) return @"a pinned split pane still shows the split icon";
+    }
+    if (!patch->on) return nil;
+    for (NSView *tab in DPFindViews(DPDiaTabView)) {
+        if (tab.isHiddenOrHasHiddenAncestor) continue;
+        NSArray<NSView *> *panes = DPViewsIn(tab, DPDiaTabContentView);
+        if (panes.count < 2 || !(DPViewModelDelegate(tab) || DPViewModelDelegate(panes.firstObject))) continue;
+        BOOL pinned = NO;
+        for (NSView *pane in panes) pinned = pinned || DPPaneIsPinned(pane);
+        if (pinned && !(DPTabUUID(DPViewModelDelegate(tab), @"tabID") ?: DPPaneTabID(panes.firstObject))) return @"can't read a pinned split's tab ID";
+    }
+    for (NSView *tile in DPFindViews(DPDiaPinnedTab)) {
+        if (tile.isHiddenOrHasHiddenAncestor) continue;
+        id controller = DPViewModelDelegate(tile);
+        if (!controller || DPPaneControllerCount(controller) < 2 || [[[DPSwiftValue(controller, @"itemID") description] lowercaseString] containsString:@"group"]) continue;
+        if (!DPTabUUID(controller, @"itemID")) return @"can't read a favorite split's tab ID";
     }
     return nil;
 }

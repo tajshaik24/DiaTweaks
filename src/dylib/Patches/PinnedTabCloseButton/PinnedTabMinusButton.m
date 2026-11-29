@@ -55,7 +55,7 @@ static NSString *DPVerifyPinnedTabMinusButton(DPPatch *patch) {
         if (!controller || !button || content.needsLayout) continue;
         if (!DPIvar(controller, "attributesController")) return @"can't tell which tabs have a page open";
         id attributes = DPAttributes(content);
-        if (attributes && !(DPIvar(attributes, "activeURL") && DPIvar(attributes, "isInFavoritesOrPinnedContainer")))
+        if (attributes && !DPAttributesKnowOpenState(attributes))
             return @"can't tell which tabs have a page open";
         BOOL minus = button.image == DPMinus;
         if (DPMinusOn() && DPMinusController(content) && !minus) return @"open pinned tab has no minus button";

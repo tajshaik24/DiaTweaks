@@ -2,10 +2,18 @@
 #import "Commands/GroupTabs/GroupTabs.h"
 #import "Patches/CommandBar/Tabs.h"
 #import "Patches/HideToolbar/HideToolbar.h"
+#import <objc/message.h>
 
 static NSURL *DPPeekHovered;
 static __weak id DPPeekHoveredPage, DPPeekHoveredDelegate;
 static NSUInteger DPPeekLookAheadTurn;
+
+// Pages.m owns these; the fallbacks keep a harness that links this file alone building.
+__attribute__((weak)) void DPPeekTrackPage(id page) {}
+__attribute__((weak)) void DPPeekCoolIn(NSWindow *window) {}
+__attribute__((weak)) BOOL DPPeekNativePreloadOn(void) { return NO; }
+
+static BOOL DPPeekHoverOn(void) { return DPPeek.on || DPPeekNativePreloadOn(); }
 
 static NSEventModifierFlags DPPeekModifiers(void) {
     return NSEvent.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask &
@@ -33,6 +41,8 @@ static void DPPeekOpenLater(id delegate, id source, NSURL *url) {
 }
 
 static void DPWebContent_didCreate(id self, SEL _cmd, id webContents, id newWebContent, NSURL *url, NSInteger disposition) {
+    DPPeekTrackPage(webContents);
+    DPPeekTrackPage(newWebContent);
     if (!DPPeekWanted(disposition) || !(DPPeekShows(webContents) || (DPIsWebURL(url) && DPPeekCanOpen(webContents))))
         return (void)DPCallOriginal(DPWebContent_didCreate, self, webContents, newWebContent, url, disposition);
     DPCallOriginal(DPWebContent_didCreate, self, webContents, newWebContent, url, (NSInteger)DPIgnoreAction);
@@ -52,6 +62,7 @@ static BOOL DPPeekLeavesPinnedRow(id webContents, id action, NSInteger dispositi
 }
 
 static NSInteger DPWebContent_decidePolicy(id self, SEL _cmd, id webContents, id action) {
+    DPPeekTrackPage(webContents);
     if (!DPPeek.on) return DPCallOriginal(DPWebContent_decidePolicy, self, webContents, action);
     NSInteger disposition = [DPValueForKey(action, @"navigationDisposition") integerValue];
     NSURL *url = DPValueForKey(action, @"url");
@@ -77,32 +88,80 @@ static NSInteger DPWebContent_decidePolicy(id self, SEL _cmd, id webContents, id
 
 static BOOL DPPeekLookAheadWanted(id page, NSURL *url) {
     NSEventModifierFlags mods = NSEvent.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask & ~NSEventModifierFlagCapsLock;
-    return DPPeek.on && mods == NSEventModifierFlagShift && url && page && !DPPeekShows(page) && DPPeekCanOpen(page);
+    return DPPeekHoverOn() && mods == NSEventModifierFlagShift && url && page && !DPPeekShows(page) && DPPeekCanOpen(page);
 }
 
 __attribute__((weak)) NSTimeInterval DPPeekLookAheadDelay(void) { return 0.2; }
 
+static NSWindow *DPPeekWindowOfPage(id page) {
+    id view = [page respondsToSelector:@selector(nativeView)] ? ((id (*)(id, SEL))objc_msgSend)(page, @selector(nativeView)) : nil;
+    return [view isKindOfClass:NSView.class] ? ((NSView *)view).window : nil;
+}
+
 // Shift also types capitals, so wait for it to stand alone; the recheck covers Shift released with nothing to cancel it.
-static void DPPeekLookAhead(void) {
+// Hovering off a link only cools its own window's page, while letting go of Shift cools every window's.
+static void DPPeekLookAhead(BOOL released) {
     id page = DPPeekHoveredPage;
     NSURL *url = DPPeekHovered;
     NSUInteger turn = ++DPPeekLookAheadTurn;
-    if (!DPPeekLookAheadWanted(page, url)) return DPPeekCool();
+    if (!DPPeekLookAheadWanted(page, url)) {
+        NSWindow *window = released ? nil : DPPeekWindowOfPage(page);
+        return window ? DPPeekCoolIn(window) : DPPeekCool();
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(DPPeekLookAheadDelay() * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (turn == DPPeekLookAheadTurn && page == DPPeekHoveredPage && [url isEqual:DPPeekHovered] && DPPeekLookAheadWanted(page, url))
-            DPPeekWarm(NSApp.keyWindow, page, url);
+            DPPeekWarm(DPPeekWindowOfPage(page) ?: NSApp.keyWindow, page, url);
     });
+}
+
+// Chromium drops http:// from the status text of http links, so 127.0.0.1:8765/a and example.com/a arrive as bare hosts.
+// A scheme that isn't a port number belongs to a real non-web link, which never warms.
+static NSURL *DPStatusWebURL(NSString *text) {
+    if (!text.length || [text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return nil;
+    // Only a scheme before the first : / ? or # is explicit; a :// further on belongs to a query or path.
+    NSRange stop = [text rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@":/?#"]];
+    if (stop.location != NSNotFound && [[text substringFromIndex:stop.location] hasPrefix:@"://"]) {
+        NSURL *url = [NSURL URLWithString:text];
+        return DPIsWebURL(url) ? url : nil;
+    }
+    NSRange end = [text rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"]];
+    NSString *head = end.location == NSNotFound ? text : [text substringToIndex:end.location];
+    if (!head.length) return nil;
+    NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"];
+    NSString *hostPart = head, *portPart = nil;
+    if ([head hasPrefix:@"["]) {
+        NSRange close = [head rangeOfString:@"]:"];
+        if (close.location != NSNotFound) {
+            hostPart = [head substringToIndex:NSMaxRange(close) - 1];
+            portPart = [head substringFromIndex:NSMaxRange(close)];
+        }
+    } else {
+        NSRange colon = [head rangeOfString:@":"];
+        if (colon.location != NSNotFound) {
+            hostPart = [head substringToIndex:colon.location];
+            portPart = [head substringFromIndex:NSMaxRange(colon)];
+        }
+    }
+    if (!hostPart.length) return nil;
+    if (portPart && (!portPart.length || [portPart rangeOfCharacterFromSet:digits.invertedSet].location != NSNotFound)) return nil;
+    BOOL localhost = [hostPart caseInsensitiveCompare:@"localhost"] == NSOrderedSame;
+    BOOL bracketed = [hostPart hasPrefix:@"["] && [hostPart hasSuffix:@"]"];
+    BOOL dotted = [hostPart containsString:@"."] && ![hostPart hasPrefix:@"."] && ![hostPart hasSuffix:@"."];
+    if (!localhost && !bracketed && !dotted) return nil;
+    NSURL *url = [NSURL URLWithString:[@"http://" stringByAppendingString:text]];
+    return DPIsWebURL(url) ? url : nil;
 }
 
 static void DPWebContent_status(id self, SEL _cmd, id webContents, NSString *text) {
     DPCallOriginal(DPWebContent_status, self, webContents, text);
-    if (!DPPeek.on) return;
-    NSURL *url = text.length ? [NSURL URLWithString:text] : nil;
-    if (!url && webContents != DPPeekHoveredPage) return;
-    DPPeekHovered = DPIsWebURL(url) ? url : nil;
+    DPPeekTrackPage(webContents);
+    if (!DPPeekHoverOn()) return;
+    if (!text.length && webContents != DPPeekHoveredPage) return;
+    NSURL *url = DPStatusWebURL(text);
+    DPPeekHovered = url;
     DPPeekHoveredPage = webContents;
     DPPeekHoveredDelegate = self;
-    DPPeekLookAhead();
+    DPPeekLookAhead(NO);
 }
 
 void DPPeekOpenDragged(NSURL *url, NSPoint origin) {
@@ -117,12 +176,14 @@ static id DPPeekMonitor;
 
 static void DPPeekSyncMonitor(BOOL on) {
     DPSyncMonitor(&DPPeekMonitor, on, NSEventMaskFlagsChanged | NSEventMaskKeyDown, ^NSEvent *(NSEvent *event) {
-        if (!DPPeek.on) return event;
+        if (!DPPeekHoverOn()) return event;
         if (event.type == NSEventTypeKeyDown) DPPeekLookAheadTurn++;
-        else DPPeekLookAhead();
+        else DPPeekLookAhead(YES);
         return event;
     });
 }
+
+void DPPeekSyncHoverMonitor(void) { DPPeekSyncMonitor(DPPeekHoverOn()); }
 
 static void DPInstallPeek(void) {
     DPSamplesProgressColors = DPPeek.on;
@@ -136,12 +197,12 @@ static void DPInstallPeek(void) {
         DPHook(DPDiaWebContent, @selector(webContents:decidePolicyForNavigationAction:), (IMP)DPWebContent_decidePolicy);
         DPHook(DPDiaWebContent, @selector(webContents:didChangeStatusText:), (IMP)DPWebContent_status);
     });
-    DPPeekSyncMonitor(DPPeek.on);
+    DPPeekSyncHoverMonitor();
 }
 
 static void DPApplyPeek(DPPatch *patch) {
     DPSamplesProgressColors = patch->on;
-    DPPeekSyncMonitor(patch->on);
+    DPPeekSyncMonitor(patch->on || DPPeekNativePreloadOn());
     if (patch->on) DPPeekEnableChatContext();
     else DPPeekCloseAll();
 }
@@ -187,5 +248,5 @@ DP_PATCH(DPPeek) {
                               {DPSettingNumber, @"peekDarkness", .defaultNumber = 0.45, .min = 0, .max = 1},
                               {DPSettingNumber, @"peekSpeed", .defaultNumber = 0.9, .min = 0.25, .max = 3}),
     .rows = DPPeekSettingsRows,
-    .hint = @"Dia now includes its own Peek, so DiaTweaks won’t keep maintaining a separate one from scratch. Future tweaks like the Genie animation and AI Side Chat support will build on Dia’s Peek instead.",
+    .hint = @"Dia now includes its own Peek, so DiaTweaks builds on it instead. See Genie Animation for Peek, AI Side Chat in Peek, Preload Peek on Hover and Show Peek Indicator on Tabs under Links.",
 };

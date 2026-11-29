@@ -1,6 +1,6 @@
 #import "Patches/Peek/Peek.h"
 
-static const CGFloat DPPeekShadowRoom = 48, DPPeekEdgeAlpha = 0.12;
+static const CGFloat DPPeekEdgeAlpha = 0.12;
 static NSHashTable<DPPeekCard *> *DPPeekCards;
 
 static NSRect DPPeekCardRect(NSRect area) {

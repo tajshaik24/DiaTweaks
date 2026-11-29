@@ -40,9 +40,12 @@ id DPAttributes(NSView *content) {
 
 BOOL DPIsOpenPinned(NSView *content) {
     __attribute__((objc_precise_lifetime)) id attributes = DPAttributes(content);
-    BOOL *pinned = DPIvar(attributes, "isInFavoritesOrPinnedContainer");
+    BOOL *pinned = DPPinnedIvar(attributes);
+    if (!pinned || !*pinned) return NO;
+    // active is an optional struct whose raw bytes aren't zero when nil.
+    if (DPIvar(attributes, "active")) return DPSwiftValue(attributes, @"active") != nil;
     void **activeURL = DPIvar(attributes, "activeURL");
-    return pinned && *pinned && activeURL && *activeURL;
+    return activeURL && *activeURL;
 }
 
 enum { DPCloseKeepingTabStyle = 1 };

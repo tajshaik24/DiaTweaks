@@ -17,33 +17,85 @@ NSArray<NSView *> *DPFindViews(const char *name) {
 
 #import "Patches/PinnedSplitClose/PinnedSplitClose.m"
 
-@interface _TtC5TabUI33TabWebContentAttributesController : NSObject {
-@public
-    BOOL isInFavoritesOrPinnedContainer;
-}
+// Dia 1.58 and 1.59 keep the flag as isInFavoritesOrPinnedContainer, 1.60 as isPinned.
+@interface _TtC5TabUI33TabWebContentAttributesController : NSObject
 @end
 @implementation _TtC5TabUI33TabWebContentAttributesController
 @end
 
-@interface _TtC5TabUI20TabContentController : NSObject {
+@interface DPAttributes159 : _TtC5TabUI33TabWebContentAttributesController {
 @public
-    uint8_t tabID[16];
+    BOOL isInFavoritesOrPinnedContainer;
 }
 @end
+@implementation DPAttributes159
+@end
+
+@interface DPAttributes160 : _TtC5TabUI33TabWebContentAttributesController {
+@public
+    BOOL isPinned;
+}
+@end
+@implementation DPAttributes160
+@end
+
+@interface DPAttributesUnknown : _TtC5TabUI33TabWebContentAttributesController
+@end
+@implementation DPAttributesUnknown
+@end
+
+// A Swift String is two words, a count with flags and an object pointer, never the 16 UUID bytes it spells.
+static uint64_t gStringObject[2];
+static void DPSwiftStringGuts(uint64_t *guts) {
+    guts[0] = 0xf000000000000024ULL;
+    guts[1] = (uint64_t)(uintptr_t)gStringObject;
+}
+
+@interface _TtC5TabUI20TabContentController : NSObject {
+@public
+    uint64_t tabID[2];
+}
+@property (nonatomic, copy) NSString *tabIDText;
+@end
 @implementation _TtC5TabUI20TabContentController
+- (instancetype)init {
+    if ((self = [super init])) DPSwiftStringGuts(tabID);
+    return self;
+}
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"tabID"] ? self.tabIDText : nil; }
 @end
 
 @interface _TtC5TabUI21TabDockItemController : NSObject {
 @public
-    uint8_t itemID[17];
+    uint64_t itemID[2];
     void *contentControllers;
-    BOOL group;
 }
+@property (nonatomic, copy) NSString *itemText;
+@property (nonatomic, strong) id contentControllersValue;
 @end
 @implementation _TtC5TabUI21TabDockItemController
+- (instancetype)init {
+    if ((self = [super init])) DPSwiftStringGuts(itemID);
+    return self;
+}
 - (id)safeSwiftValueForKey:(NSString *)key {
-    if (![key isEqualToString:@"itemID"]) return nil;
-    return self->group ? @"group(11111111-2222-3333-4444-555555555555)" : @"tab(11111111-2222-3333-4444-555555555555)";
+    if ([key isEqualToString:@"itemID"]) return self.itemText;
+    if ([key isEqualToString:@"contentControllers"]) return self.contentControllersValue;
+    return nil;
+}
+@end
+
+// The view model stands in for the state subject and its current value too.
+@interface DPTestViewModel : NSObject
+@property (nonatomic, copy) NSString *tabIDText;
+@property (nonatomic, copy) NSString *selectionStyle;
+@end
+@implementation DPTestViewModel
+- (id)safeSwiftValueForKey:(NSString *)key {
+    if ([key isEqualToString:@"stateSubject"] || [key isEqualToString:@"currentValue"]) return self;
+    if ([key isEqualToString:@"selectionStyle"]) return self.selectionStyle;
+    if ([key isEqualToString:@"tabID"]) return self.tabIDText;
+    return nil;
 }
 @end
 
@@ -52,15 +104,23 @@ static int closeClicks;
 @interface DPTestMenuView : NSView {
 @public
     BOOL noClose;
+    int closes;
+    NSString *closeTitle;
+    NSString *closeKey;
+    NSEventModifierFlags closeMask;
 }
+@property (nonatomic, strong) DPTestViewModel *viewModel;
 @end
 @implementation DPTestMenuView
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"viewModel"] ? self.viewModel : nil; }
 - (NSMenu *)menuForEvent:(NSEvent *)event {
     NSMenu *menu = [NSMenu new];
     menu.autoenablesItems = NO;
     if (!noClose) {
         NSMenuItem *close = [NSMenuItem new];
-        close.title = @"Close";
+        close.title = closeTitle ?: @"Close";
+        close.keyEquivalent = closeKey ?: @"";
+        if (closeKey) close.keyEquivalentModifierMask = closeMask;
         close.target = self;
         close.action = @selector(dpClose:);
         [menu addItem:close];
@@ -72,7 +132,10 @@ static int closeClicks;
     [menu addItem:unpin];
     return menu;
 }
-- (void)dpClose:(id)sender { closeClicks++; }
+- (void)dpClose:(id)sender {
+    closeClicks++;
+    closes++;
+}
 @end
 
 @interface _TtC5TabUI14TabContentView : NSView {
@@ -94,10 +157,16 @@ static int closeClicks;
 
 @interface _TtC5TabUI13TabController : NSObject {
 @public
-    uint8_t tabID[16];
+    uint64_t tabID[2];
 }
+@property (nonatomic, copy) NSString *tabIDText;
 @end
 @implementation _TtC5TabUI13TabController
+- (instancetype)init {
+    if ((self = [super init])) DPSwiftStringGuts(tabID);
+    return self;
+}
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"tabID"] ? self.tabIDText : nil; }
 @end
 
 @interface _TtC5TabUI7TabView : DPTestMenuView {
@@ -114,6 +183,16 @@ static int closeClicks;
 }
 @end
 @implementation _TtC5TabUI15TabDockItemView
+@end
+
+@interface _TtC15TabPresentation12PeekHostView : NSView
+@end
+@implementation _TtC15TabPresentation12PeekHostView
+@end
+
+@interface _TtC15TabPresentation21WorkspacePeekHostView : NSView
+@end
+@implementation _TtC15TabPresentation21WorkspacePeekHostView
 @end
 
 @interface _TtC6Window24PlatformWindowController : NSWindowController {
@@ -148,23 +227,19 @@ void DPRelayoutTabContents(void) {
 
 NSString *DPActiveTabID(NSWindow *window) { return activeTabID; }
 
-static void DPSetUUID(uint8_t *bytes, uint8_t seed) {
-    for (int i = 0; i < 16; i++) bytes[i] = (uint8_t)(seed + i);
-}
-
 static NSString *DPUUIDText(uint8_t seed) {
-    uint8_t bytes[16];
-    DPSetUUID(bytes, seed);
     return [NSString stringWithFormat:@"%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]];
+            seed, seed + 1, seed + 2, seed + 3, seed + 4, seed + 5, seed + 6, seed + 7,
+            seed + 8, seed + 9, seed + 10, seed + 11, seed + 12, seed + 13, seed + 14, seed + 15];
 }
 
-static _TtC5TabUI14TabContentView *NewPane(_TtC5TabUI7TabView *tab, BOOL pinned, uint8_t seed) {
-    _TtC5TabUI33TabWebContentAttributesController *attributes = [_TtC5TabUI33TabWebContentAttributesController new];
-    attributes->isInFavoritesOrPinnedContainer = pinned;
+static NSString *DPTileText(NSString *kind, NSString *uuid) {
+    return [NSString stringWithFormat:@"TabModels.TabItem.ID.%@(%@)", kind, uuid];
+}
+
+static _TtC5TabUI14TabContentView *NewPaneWith(_TtC5TabUI7TabView *tab, id attributes, NSString *tabIDText) {
     _TtC5TabUI20TabContentController *controller = [_TtC5TabUI20TabContentController new];
-    DPSetUUID(controller->tabID, seed);
+    controller.tabIDText = tabIDText;
     _TtC5TabUI14TabContentView *pane = [[_TtC5TabUI14TabContentView alloc] initWithFrame:NSMakeRect(0, 0, 200, 16)];
     pane->attributes = attributes;
     pane->controller = controller;
@@ -172,13 +247,28 @@ static _TtC5TabUI14TabContentView *NewPane(_TtC5TabUI7TabView *tab, BOOL pinned,
     return pane;
 }
 
-static _TtC5TabUI7TabView *NewRow(uint8_t seed) {
+static _TtC5TabUI14TabContentView *NewPane(_TtC5TabUI7TabView *tab, BOOL pinned, uint8_t seed) {
+    DPAttributes159 *attributes = [DPAttributes159 new];
+    attributes->isInFavoritesOrPinnedContainer = pinned;
+    return NewPaneWith(tab, attributes, DPUUIDText(seed));
+}
+
+static _TtC5TabUI14TabContentView *NewPane160(_TtC5TabUI7TabView *tab, BOOL pinned, uint8_t seed) {
+    DPAttributes160 *attributes = [DPAttributes160 new];
+    attributes->isPinned = pinned;
+    return NewPaneWith(tab, attributes, DPUUIDText(seed));
+}
+
+static _TtC5TabUI7TabView *NewRowText(NSString *tabIDText) {
     _TtC5TabUI7TabView *tab = [[_TtC5TabUI7TabView alloc] initWithFrame:NSMakeRect(0, 0, 200, 32)];
     _TtC5TabUI13TabController *controller = [_TtC5TabUI13TabController new];
-    DPSetUUID(controller->tabID, seed);
+    controller.tabIDText = tabIDText;
     tab->controller = controller;
+    tab.viewModel = [DPTestViewModel new];
     return tab;
 }
+
+static _TtC5TabUI7TabView *NewRow(uint8_t seed) { return NewRowText(DPUUIDText(seed)); }
 
 static void *DPFakeStorage(long count) {
     long *storage = calloc(4, sizeof(long));
@@ -186,12 +276,26 @@ static void *DPFakeStorage(long count) {
     return storage;
 }
 
-static _TtC5TabUI15TabDockItemView *NewTile(uint8_t seed, long panes) {
+static _TtC5TabUI15TabDockItemView *NewTileText(NSString *itemText, long panes) {
     _TtC5TabUI21TabDockItemController *controller = [_TtC5TabUI21TabDockItemController new];
-    DPSetUUID(controller->itemID, seed);
+    controller.itemText = itemText;
     controller->contentControllers = DPFakeStorage(panes);
     _TtC5TabUI15TabDockItemView *tile = [[_TtC5TabUI15TabDockItemView alloc] initWithFrame:NSMakeRect(0, 0, 32, 32)];
     tile->controller = controller;
+    tile.viewModel = [DPTestViewModel new];
+    return tile;
+}
+
+static _TtC5TabUI15TabDockItemView *NewTile(uint8_t seed, long panes) {
+    return NewTileText(DPTileText(@"tab", DPUUIDText(seed)), panes);
+}
+
+// Swift hands the controllers over as a Dictionary, bridged to NSDictionary, rather than as raw storage.
+static _TtC5TabUI15TabDockItemView *NewDictTile(NSString *itemText, NSUInteger panes) {
+    _TtC5TabUI15TabDockItemView *tile = NewTileText(itemText, 0);
+    NSMutableDictionary *controllers = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < panes; i++) controllers[DPUUIDText((uint8_t)(0x60 + i))] = [NSObject new];
+    ((_TtC5TabUI21TabDockItemController *)tile->controller).contentControllersValue = controllers;
     return tile;
 }
 
@@ -200,6 +304,221 @@ static NSWindow *DPApp_keyWindow(NSApplication *self, SEL _cmd) { return gKeyWin
 
 static int failures;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); failures++; } } while (0)
+
+// 1 when ⌘W unloaded a split, 0 when it went to Dia, -1 when neither or both happened.
+static int Press(_TtC6Window24PlatformWindowController *controller) {
+    int clicks = closeClicks, calls = controller->originalCalls;
+    [controller closeFocusedContent:nil];
+    if (closeClicks == clicks + 1 && controller->originalCalls == calls) return 1;
+    return closeClicks == clicks && controller->originalCalls == calls + 1 ? 0 : -1;
+}
+
+static void Show(NSWindow *window, NSArray<NSView *> *tabs, NSArray<NSView *> *contents, NSArray<NSView *> *tiles) {
+    for (NSView *view in [tabs arrayByAddingObjectsFromArray:tiles])
+        if (!view.superview) [window.contentView addSubview:view];
+    visibleTabs = tabs;
+    visibleContents = contents;
+    visibleTiles = tiles;
+    for (NSView *view in [tabs arrayByAddingObjectsFromArray:tiles]) [view layoutSubtreeIfNeeded];
+}
+
+static void Clear(NSArray<NSView *> *tabs, NSArray<NSView *> *tiles) {
+    for (NSView *view in [tabs arrayByAddingObjectsFromArray:tiles]) [view removeFromSuperview];
+    visibleTabs = @[];
+    visibleContents = @[];
+    visibleTiles = @[];
+}
+
+static NSString *Verify(BOOL on) {
+    DPPinnedSplitClose.on = on;
+    NSString *err = DPVerifyPinnedSplitClose(&DPPinnedSplitClose);
+    DPPinnedSplitClose.on = YES;
+    return err;
+}
+
+static void TestDia160(NSWindow *window, _TtC6Window24PlatformWindowController *controller) {
+    _TtC5TabUI7TabView *pinned = NewRow(0x21), *loose = NewRow(0x24);
+    _TtC5TabUI14TabContentView *p1 = NewPane160(pinned, YES, 0x22), *p2 = NewPane160(pinned, YES, 0x23);
+    _TtC5TabUI14TabContentView *q1 = NewPane160(loose, NO, 0x25), *q2 = NewPane160(loose, NO, 0x26);
+    NSImageView *icon = [NSImageView new], *looseIcon = [NSImageView new];
+    p1->$__lazy_storage_$_standardIconView = icon;
+    q1->$__lazy_storage_$_standardIconView = looseIcon;
+    NSImage *favicon = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) { return YES; }];
+    looseIcon.image = favicon;
+    Show(window, @[ pinned, loose ], @[ p1, p2, q1, q2 ], @[]);
+
+    activeTabID = DPUUIDText(0x23);
+    CHECK(Press(controller) == 1 && pinned->closes == 1, "1.60 pinned split unloads in place");
+    activeTabID = DPUUIDText(0x25);
+    CHECK(Press(controller) == 0 && loose->closes == 0, "1.60 unpinned split keeps ⌘W");
+
+    [p1 layout];
+    [q1 layout];
+    CHECK(icon.image != nil, "1.60 pinned split pane gets a split icon");
+    CHECK(looseIcon.image == favicon, "1.60 unpinned split pane keeps its favicon");
+    [pinned layoutSubtreeIfNeeded];
+    CHECK(!p1.needsLayout && !p2.needsLayout, "1.60 panes settled layout");
+    CHECK(Verify(YES) == nil, "1.60 verifies while on");
+
+    DPPinnedSplitClose.on = NO;
+    DPApplyPinnedSplitClose(&DPPinnedSplitClose);
+    CHECK(icon.image == nil && looseIcon.image == favicon, "1.60 turning off clears only the split icon");
+    [pinned layoutSubtreeIfNeeded];
+    CHECK(Verify(NO) == nil, "1.60 verifies while off");
+    DPPinnedSplitClose.on = YES;
+    Clear(@[ pinned, loose ], @[]);
+}
+
+static void TestVerifyFailures(NSWindow *window) {
+    _TtC5TabUI7TabView *unknown = NewRow(0x27);
+    _TtC5TabUI14TabContentView *u1 = NewPaneWith(unknown, [DPAttributesUnknown new], DPUUIDText(0x28));
+    _TtC5TabUI14TabContentView *u2 = NewPaneWith(unknown, [DPAttributesUnknown new], DPUUIDText(0x29));
+    Show(window, @[ unknown ], @[ u1, u2 ], @[]);
+    CHECK(!u1.needsLayout, "panes of unknown attributes settled layout");
+    CHECK([Verify(YES) isEqualToString:@"can't tell which tabs are pinned"], "attributes with no pinned flag fail verify while on");
+    CHECK([Verify(NO) isEqualToString:@"can't tell which tabs are pinned"], "attributes with no pinned flag fail verify while off");
+    Clear(@[ unknown ], @[]);
+
+    DPAttributes159 *pinned = [DPAttributes159 new];
+    pinned->isInFavoritesOrPinnedContainer = YES;
+    _TtC5TabUI7TabView *blind = NewRowText(nil);
+    _TtC5TabUI14TabContentView *b1 = NewPaneWith(blind, pinned, nil), *b2 = NewPaneWith(blind, pinned, nil);
+    Show(window, @[ blind ], @[ b1, b2 ], @[]);
+    CHECK([Verify(YES) isEqualToString:@"can't read a pinned split's tab ID"], "a pinned split with no readable tab ID fails verify");
+    CHECK(Verify(NO) == nil, "a pinned split with no readable tab ID passes while off");
+    ((_TtC5TabUI20TabContentController *)b1->controller).tabIDText = DPUUIDText(0x2A);
+    CHECK(Verify(YES) == nil, "a pane's tab ID stands in for the split's own");
+    Clear(@[ blind ], @[]);
+
+    DPAttributes159 *loose = [DPAttributes159 new];
+    _TtC5TabUI7TabView *looseBlind = NewRowText(nil);
+    _TtC5TabUI14TabContentView *l1 = NewPaneWith(looseBlind, loose, nil), *l2 = NewPaneWith(looseBlind, loose, nil);
+    Show(window, @[ looseBlind ], @[ l1, l2 ], @[]);
+    CHECK(Verify(YES) == nil, "an unpinned split's tab ID doesn't matter");
+    Clear(@[ looseBlind ], @[]);
+
+    _TtC5TabUI15TabDockItemView *blindTile = NewTileText(nil, 2);
+    Show(window, @[], @[], @[ blindTile ]);
+    CHECK([Verify(YES) isEqualToString:@"can't read a favorite split's tab ID"], "a favorite split with no readable item ID fails verify");
+    CHECK(Verify(NO) == nil, "a favorite split with no readable item ID passes while off");
+    Clear(@[], @[ blindTile ]);
+
+    _TtC5TabUI15TabDockItemView *folder = NewTileText(DPTileText(@"group", DPUUIDText(0x2B)), 3);
+    _TtC5TabUI15TabDockItemView *single = NewTileText(nil, 1);
+    Show(window, @[], @[], @[ folder, single ]);
+    CHECK(Verify(YES) == nil, "folders and single favorites need no readable item ID");
+    Clear(@[], @[ folder, single ]);
+
+    _TtC5TabUI15TabDockItemView *dictTile = NewDictTile(DPTileText(@"tab", DPUUIDText(0x2C)), 2);
+    Show(window, @[], @[], @[ dictTile ]);
+    CHECK(Verify(YES) == nil, "a favorite split with Dictionary controllers verifies");
+    Clear(@[], @[ dictTile ]);
+}
+
+static void TestDictionaryTiles(NSWindow *window, _TtC6Window24PlatformWindowController *controller) {
+    _TtC5TabUI15TabDockItemView *split = NewDictTile(DPTileText(@"tab", [DPUUIDText(0x40) lowercaseString]), 2);
+    _TtC5TabUI15TabDockItemView *single = NewDictTile(DPTileText(@"tab", DPUUIDText(0x41)), 1);
+    _TtC5TabUI15TabDockItemView *empty = NewDictTile(DPTileText(@"tab", DPUUIDText(0x42)), 0);
+    _TtC5TabUI15TabDockItemView *folder = NewDictTile(DPTileText(@"group", DPUUIDText(0x43)), 3);
+    Show(window, @[], @[], @[ split, single, empty, folder ]);
+    activeTabID = DPUUIDText(0x40);
+    CHECK(Press(controller) == 1 && split->closes == 1, "a favorite split tile with Dictionary controllers unloads, whatever the UUID's case");
+    activeTabID = DPUUIDText(0x41);
+    CHECK(Press(controller) == 0, "a single favorite tile with Dictionary controllers keeps ⌘W");
+    activeTabID = DPUUIDText(0x42);
+    CHECK(Press(controller) == 0, "a favorite tile with no controllers keeps ⌘W");
+    activeTabID = DPUUIDText(0x43);
+    CHECK(Press(controller) == 0, "a folder tile with Dictionary controllers keeps ⌘W");
+    Clear(@[], @[ split, single, empty, folder ]);
+}
+
+static void TestSelectedSplit(NSWindow *window, _TtC6Window24PlatformWindowController *controller) {
+    activeTabID = nil;
+    _TtC5TabUI7TabView *rowA = NewRow(0x20), *rowB = NewRow(0x30), *single = NewRow(0x38);
+    _TtC5TabUI14TabContentView *a1 = NewPane(rowA, YES, 0x21), *a2 = NewPane(rowA, YES, 0x22);
+    _TtC5TabUI14TabContentView *b1 = NewPane160(rowB, YES, 0x31), *b2 = NewPane160(rowB, YES, 0x32);
+    _TtC5TabUI14TabContentView *s1 = NewPane(single, NO, 0x39);
+
+    Show(window, @[ rowA, single ], @[ a1, a2, s1 ], @[]);
+    single.viewModel.selectionStyle = @"primary";
+    CHECK(Press(controller) == 0 && rowA->closes == 0, "a selected unpinned tab keeps ⌘W beside one pinned split");
+    single.viewModel.selectionStyle = @"none";
+    CHECK(Press(controller) == 1 && rowA->closes == 1, "an unselected unpinned tab leaves the one pinned split to ⌘W");
+    rowA->closes = 0;
+    Clear(@[ rowA, single ], @[]);
+
+    Show(window, @[ rowA, rowB, single ], @[ a1, a2, b1, b2, s1 ], @[]);
+    CHECK(Press(controller) == 0, "two pinned splits keep ⌘W when none is selected");
+    rowB.viewModel.selectionStyle = @"primary";
+    CHECK(Press(controller) == 1 && rowB->closes == 1 && rowA->closes == 0, "the selected one of two pinned splits unloads");
+    rowA.viewModel.selectionStyle = @"primary";
+    CHECK(Press(controller) == 0, "two selected pinned splits keep ⌘W");
+    rowA.viewModel.selectionStyle = @"above";
+    CHECK(Press(controller) == 1 && rowB->closes == 2 && rowA->closes == 0, "above and below only sit beside the selection");
+    rowB.viewModel.selectionStyle = nil;
+    rowA.viewModel.selectionStyle = nil;
+    Clear(@[ rowA, rowB, single ], @[]);
+
+    _TtC5TabUI15TabDockItemView *tile = NewTile(0xB4, 2), *singleTile = NewTile(0xC4, 1);
+    _TtC5TabUI15TabDockItemView *folder = NewTileText(DPTileText(@"group", DPUUIDText(0xD4)), 3);
+    Show(window, @[ rowA ], @[ a1, a2 ], @[ tile, singleTile, folder ]);
+    CHECK(Press(controller) == 0, "a pinned split and a favorite split keep ⌘W when none is selected");
+    tile.viewModel.selectionStyle = @"primary";
+    CHECK(Press(controller) == 1 && tile->closes == 1 && rowA->closes == 0, "a selected favorite split unloads beside a pinned one");
+    tile.viewModel.selectionStyle = nil;
+    singleTile.viewModel.selectionStyle = @"primary";
+    CHECK(Press(controller) == 0, "a selected single favorite keeps ⌘W");
+    singleTile.viewModel.selectionStyle = nil;
+    folder.viewModel.selectionStyle = @"primary";
+    CHECK(Press(controller) == 0, "a selected folder keeps ⌘W");
+    Clear(@[ rowA ], @[ tile, singleTile, folder ]);
+
+    _TtC5TabUI7TabView *viaModel = NewRowText(nil);
+    _TtC5TabUI14TabContentView *v1 = NewPaneWith(viaModel, ((_TtC5TabUI14TabContentView *)a1)->attributes, nil);
+    _TtC5TabUI14TabContentView *v2 = NewPaneWith(viaModel, ((_TtC5TabUI14TabContentView *)a2)->attributes, nil);
+    viaModel.viewModel.tabIDText = DPUUIDText(0x50);
+    Show(window, @[ viaModel, rowA ], @[ v1, v2, a1, a2 ], @[]);
+    activeTabID = DPUUIDText(0x50);
+    CHECK(Press(controller) == 1 && viaModel->closes == 1 && rowA->closes == 0, "the view model's tab ID finds the split");
+    Clear(@[ viaModel, rowA ], @[]);
+}
+
+static void TestCloseItemAndOverlays(NSWindow *window, _TtC6Window24PlatformWindowController *controller) {
+    _TtC5TabUI7TabView *row = NewRow(0x01);
+    _TtC5TabUI14TabContentView *a = NewPane(row, YES, 0x10), *b = NewPane(row, YES, 0x30);
+    Show(window, @[ row ], @[ a, b ], @[]);
+    activeTabID = DPUUIDText(0x10);
+
+    row->closeTitle = @"Закрыть";
+    row->closeKey = @"w";
+    row->closeMask = NSEventModifierFlagCommand;
+    CHECK(Press(controller) == 1 && row->closes == 1, "a localized Close bound to ⌘W unloads the split");
+    row->closeMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    CHECK(Press(controller) == 0, "an item bound to ⇧⌘W is not Close");
+    row->closeKey = nil;
+    CHECK(Press(controller) == 0, "a localized Close without a key keeps ⌘W");
+    row->closeTitle = nil;
+    CHECK(Press(controller) == 1 && row->closes == 2, "an English Close needs no key");
+
+    for (Class host in @[ _TtC15TabPresentation12PeekHostView.class, _TtC15TabPresentation21WorkspacePeekHostView.class ]) {
+        NSString *name = NSStringFromClass(host);
+        NSView *peek = [[host alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [window.contentView addSubview:peek];
+        CHECK(Press(controller) == 0, [[name stringByAppendingString:@" keeps ⌘W"] UTF8String]);
+        peek.hidden = YES;
+        CHECK(Press(controller) == 1, [[name stringByAppendingString:@" hidden gives ⌘W back"] UTF8String]);
+        peek.hidden = NO;
+        NSView *wrapper = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [peek removeFromSuperview];
+        [wrapper addSubview:peek];
+        [window.contentView addSubview:wrapper];
+        CHECK(Press(controller) == 0, [[name stringByAppendingString:@" in a shown view keeps ⌘W"] UTF8String]);
+        wrapper.hidden = YES;
+        CHECK(Press(controller) == 1, [[name stringByAppendingString:@" under a hidden view gives ⌘W back"] UTF8String]);
+        [wrapper removeFromSuperview];
+    }
+    Clear(@[ row ], @[]);
+}
 
 int main(void) {
     @autoreleasepool {
@@ -262,8 +581,7 @@ int main(void) {
         [controller closeFocusedContent:nil];
         CHECK(closeClicks == 2 && controller->originalCalls == 4, "favorite single tile keeps ⌘W");
 
-        _TtC5TabUI15TabDockItemView *groupTile = NewTile(0xB0, 3);
-        ((_TtC5TabUI21TabDockItemController *)groupTile->controller)->group = YES;
+        _TtC5TabUI15TabDockItemView *groupTile = NewTileText(DPTileText(@"group", DPUUIDText(0xB0)), 3);
         [window.contentView addSubview:groupTile];
         visibleTiles = @[ groupTile ];
         activeTabID = DPUUIDText(0xB0);
@@ -423,6 +741,17 @@ int main(void) {
         DPPinnedSplitClose.on = YES;
         [paneB layout];
         CHECK(DPVerifyPinnedSplitClose(&DPPinnedSplitClose) == nil, "a pane with no icon view verifies");
+
+        NSArray<NSView *> *baselineTabs = visibleTabs, *baselineContents = visibleContents, *baselineTiles = visibleTiles;
+        TestDia160(window, controller);
+        TestVerifyFailures(window);
+        TestDictionaryTiles(window, controller);
+        TestSelectedSplit(window, controller);
+        TestCloseItemAndOverlays(window, controller);
+        visibleTabs = baselineTabs;
+        visibleContents = baselineContents;
+        visibleTiles = baselineTiles;
+        activeTabID = DPUUIDText(0x10);
 
         CHECK(objc_getClass(DPDiaWindowController) != Nil, "1.58/1.59 window controller");
         CHECK(objc_getClass(DPDiaTabView) != Nil && objc_getClass(DPDiaTabContentView) != Nil, "1.58/1.59 tab views");

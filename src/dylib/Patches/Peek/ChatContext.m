@@ -5,6 +5,10 @@ static char DPPeekChatKVOContext;
 static _Thread_local NSInteger DPPeekChatReading;
 static _Thread_local NSInteger DPPeekChipSyncing;
 
+static BOOL (*DPPeekProviderEnabled)(void);
+static DPPeekChatWindowLookup DPPeekProviderInWindow;
+static DPPeekChatSourceLookup DPPeekProviderForSource;
+
 typedef struct { NSInteger *depth; } DPPeekChatScope;
 static void DPPeekChatLeave(DPPeekChatScope *scope) { (*scope->depth)--; }
 #define DPPeekChatEnter(depth) DPPeekChatScope dp_scope __attribute__((cleanup(DPPeekChatLeave))) = { &(depth) }; (depth)++
@@ -12,6 +16,8 @@ static void DPPeekChatLeave(DPPeekChatScope *scope) { (*scope->depth)--; }
 // The composer's current-page chip is an AttachmentCellView fed by a Combine subject over the tab's cached attributes, so opening
 // Peek never re-reads the tab; the cell's own rendered title/domain are the only stable handle.
 static char DPPeekChipTitleKey, DPPeekChipSubtitleKey, DPPeekChipIconKey;
+// Cells we have rewritten, so one Dia detaches from the window while Peek is open still gets its own text back.
+static NSHashTable<NSView *> *DPPeekClaimedChips;
 
 static id DPPeekRead(id object, SEL getter) {
     return [object respondsToSelector:getter] ? ((id (*)(id, SEL))objc_msgSend)(object, getter) : nil;
@@ -64,14 +70,14 @@ static BOOL DPPeekChipTitleMatches(NSString *shown, NSString *title) {
 static NSString *DPPeekChipDiaText(NSTextField *field, const void *key) {
     if (!field) return nil;
     NSArray *saved = DPGet(field, key);
-    if (!saved) return field.stringValue;
-    NSString *current = field.stringValue;
+    NSString *current = field.stringValue ?: @"";
+    if (!saved) return current;
     return [current isEqual:saved[0]] || [current isEqual:saved[1]] ? saved[0] : current;
 }
 
 static void DPPeekChipSetText(NSTextField *field, const void *key, NSString *ours) {
     if (!field) return;
-    NSString *current = field.stringValue;
+    NSString *current = field.stringValue ?: @"";
     NSArray *saved = DPGet(field, key);
     NSString *dia = DPPeekChipDiaText(field, key);
     if (ours) {
@@ -100,7 +106,7 @@ static void DPPeekChipSetIcon(NSImageView *view, const void *key, NSImage *ours)
 
 // Only the current-page chip mirrors the active tab, so its rendered title and domain tell it from an @-mentioned tab, PDF or screenshot;
 // once claimed, the domain alone keeps it so a re-render by Dia can't drop the chip back to the background page.
-static BOOL DPPeekChipIsCurrentPage(DPPeekCard *peek, NSString *title, NSString *subtitle, BOOL claimed) {
+static BOOL DPPeekChipIsCurrentPage(id<DPPeekChatSession> peek, NSString *title, NSString *subtitle, BOOL claimed) {
     id source = peek.source;
     if (!source) return NO;
     NSString *tabTitle = DPPeekRead(source, @selector(title));
@@ -112,15 +118,17 @@ static BOOL DPPeekChipIsCurrentPage(DPPeekCard *peek, NSString *title, NSString 
     return name;
 }
 
-static void DPPeekChatSyncChip(DPPeekCard *peek, NSView *cell) {
+static void DPPeekChatSyncChip(id<DPPeekChatSession> peek, NSView *cell) {
     DPPeekChipViews views = DPPeekChipViewsOf(cell);
     if (![views.title isKindOfClass:NSTextField.class] && ![views.subtitle isKindOfClass:NSTextField.class]) return;
     BOOL claimed = DPGet(views.title, &DPPeekChipTitleKey) || DPGet(views.subtitle, &DPPeekChipSubtitleKey);
-    BOOL current = peek && DPPeek.on && DPPeekChipIsCurrentPage(peek, DPPeekChipDiaText(views.title, &DPPeekChipTitleKey),
+    BOOL current = peek && DPPeekChatEnabled() && DPPeekChipIsCurrentPage(peek, DPPeekChipDiaText(views.title, &DPPeekChipTitleKey),
                                                                DPPeekChipDiaText(views.subtitle, &DPPeekChipSubtitleKey), claimed);
     NSString *ourTitle = nil, *ourSubtitle = nil;
     NSImage *ourIcon = nil;
     if (current) {
+        if (!DPPeekClaimedChips) DPPeekClaimedChips = [NSHashTable weakObjectsHashTable];
+        [DPPeekClaimedChips addObject:cell];
         id page = peek.page;
         NSString *pageTitle = DPPeekRead(page, @selector(title));
         NSString *domain = DPPeekChipDomain(DPPeekRead(page, @selector(url)));
@@ -128,21 +136,37 @@ static void DPPeekChatSyncChip(DPPeekCard *peek, NSView *cell) {
         ourSubtitle = domain;
         id favicon = DPPeekRead(page, @selector(favicon));
         if ([favicon isKindOfClass:NSImage.class]) ourIcon = favicon;
-    }
+    } else [DPPeekClaimedChips removeObject:cell];
     DPPeekChipSetText(views.title, &DPPeekChipTitleKey, ourTitle);
     DPPeekChipSetText(views.subtitle, &DPPeekChipSubtitleKey, ourSubtitle);
     DPPeekChipSetIcon(views.icon, &DPPeekChipIconKey, ourIcon);
 }
 
-// Same rule as DPPeekCardIn, kept local so this file links without Card.m in the ABI/KVO harness.
-static DPPeekCard *DPPeekChipCardIn(NSWindow *window) {
-    if (!window) return nil;
-    for (DPPeekCard *peek in DPPeekAllCards(window))
-        if (peek.window == window && !peek.closing && !peek.isHiddenOrHasHiddenAncestor) return peek;
-    return nil;
+BOOL DPPeekChatEnabled(void) { return DPPeek.on || (DPPeekProviderEnabled && DPPeekProviderEnabled()); }
+
+void DPPeekRegisterChatProvider(BOOL (*isEnabled)(void), DPPeekChatWindowLookup inWindow, DPPeekChatSourceLookup forSource) {
+    DPPeekProviderEnabled = isEnabled;
+    DPPeekProviderInWindow = inWindow;
+    DPPeekProviderForSource = forSource;
 }
 
-static void DPPeekChatSyncChipsIn(NSView *view, Class cellClass, DPPeekCard *peek) {
+static BOOL DPPeekSessionLive(id<DPPeekChatSession> session) {
+    return session && !session.closing && session.window && !session.isHiddenOrHasHiddenAncestor;
+}
+
+// Same rule as DPPeekCardIn, kept local so this file links without Card.m in the ABI/KVO harness.
+static id<DPPeekChatSession> DPPeekChatSessionIn(NSWindow *window) {
+    if (!window) return nil;
+    if (DPPeek.on) {
+        for (DPPeekCard *peek in DPPeekAllCards(window))
+            if (peek.window == window && !peek.closing && !peek.isHiddenOrHasHiddenAncestor) return peek;
+    }
+    if (!DPPeekProviderEnabled || !DPPeekProviderEnabled() || !DPPeekProviderInWindow) return nil;
+    id<DPPeekChatSession> session = DPPeekProviderInWindow(window);
+    return session.window == window && DPPeekSessionLive(session) ? session : nil;
+}
+
+static void DPPeekChatSyncChipsIn(NSView *view, Class cellClass, id<DPPeekChatSession> peek) {
     if (!view) return;
     if ([view isKindOfClass:cellClass]) DPPeekChatSyncChip(peek, view);
     for (NSView *child in view.subviews) DPPeekChatSyncChipsIn(child, cellClass, peek);
@@ -152,15 +176,23 @@ static void DPPeekChatSyncChips(NSWindow *window) {
     if (!window || DPPeekChipSyncing) return;
     Class cellClass = objc_getClass(DPDiaAttachmentCell);
     if (!cellClass) return;
-    DPPeekCard *peek = DPPeek.on ? DPPeekChipCardIn(window) : nil;
+    id<DPPeekChatSession> peek = DPPeekChatEnabled() ? DPPeekChatSessionIn(window) : nil;
     DPPeekChipSyncing++;
     DPPeekChatSyncChipsIn(window.contentView, cellClass, peek);
     DPPeekChipSyncing--;
 }
 
 static void DPPeekChatSyncAllChips(void) {
+    if (DPPeekChipSyncing) return;
     for (NSWindow *window in NSApp.windows) DPPeekChatSyncChips(window);
+    DPPeekChipSyncing++;
+    for (NSView *cell in DPPeekClaimedChips.allObjects)
+        if (!cell.window || ![cell isDescendantOf:cell.window.contentView]) DPPeekChatSyncChip(nil, cell);
+    DPPeekChipSyncing--;
 }
+
+void DPPeekChatSyncWindow(NSWindow *window) { DPPeekChatSyncChips(window); }
+void DPPeekChatSyncAll(void) { DPPeekChatSyncAllChips(); }
 
 // Dia re-renders the chip from its own state on every layout pass, so re-apply there.
 static void DPPeekChip_layout(NSView *self, SEL _cmd) {
@@ -169,13 +201,14 @@ static void DPPeekChip_layout(NSView *self, SEL _cmd) {
     NSWindow *window = self.window;
     if (!window) return;
     DPPeekChipSyncing++;
-    DPPeekChatSyncChip(DPPeek.on ? DPPeekChipCardIn(window) : nil, self);
+    DPPeekChatSyncChip(DPPeekChatEnabled() ? DPPeekChatSessionIn(window) : nil, self);
     DPPeekChipSyncing--;
 }
 
 // A reused cell keeps its lazily created subviews, so the saved originals would make the next row look claimed; hand it back to Dia unclaimed.
 static void DPPeekChip_prepareForReuse(NSView *self, SEL _cmd) {
     DPPeekChipViews views = DPPeekChipViewsOf(self);
+    [DPPeekClaimedChips removeObject:self];
     DPPeekChipSyncing++;
     if ([views.title isKindOfClass:NSTextField.class]) DPPeekChipSetText(views.title, &DPPeekChipTitleKey, nil);
     if ([views.subtitle isKindOfClass:NSTextField.class]) DPPeekChipSetText(views.subtitle, &DPPeekChipSubtitleKey, nil);
@@ -184,16 +217,20 @@ static void DPPeekChip_prepareForReuse(NSView *self, SEL _cmd) {
     DPCallOriginal(DPPeekChip_prepareForReuse, self);
 }
 
-static DPPeekCard *DPPeekChatCardFor(id webContents) {
-    if (!DPPeek.on || DPPeekFindingLink || !webContents || !DPPeekHasCards()) return nil;
-    for (DPPeekCard *peek in DPPeekAllCards(nil)) {
-        if (peek.closing || !peek.window || peek.isHiddenOrHasHiddenAncestor) continue;
-        if (peek.source == webContents && peek.page && peek.page != webContents) return peek;
+static id<DPPeekChatSession> DPPeekChatSessionFor(id webContents) {
+    if (DPPeekFindingLink || !webContents) return nil;
+    if (DPPeek.on && DPPeekHasCards()) {
+        for (DPPeekCard *peek in DPPeekAllCards(nil)) {
+            if (peek.closing || !peek.window || peek.isHiddenOrHasHiddenAncestor) continue;
+            if (peek.source == webContents && peek.page && peek.page != webContents) return peek;
+        }
     }
-    return nil;
+    if (!DPPeekProviderEnabled || !DPPeekProviderEnabled() || !DPPeekProviderForSource) return nil;
+    id<DPPeekChatSession> session = DPPeekProviderForSource(webContents);
+    return DPPeekSessionLive(session) && session.page && session.page != webContents ? session : nil;
 }
 
-static id DPPeekTarget(id webContents) { return DPPeekChatCardFor(webContents).page ?: webContents; }
+static id DPPeekTarget(id webContents) { return DPPeekChatSessionFor(webContents).page ?: webContents; }
 
 // Dia's page context is built inside the assistant's own extraction call, the only place a read of title/url/favicon
 // can be told apart from the tab row, address bar and session store reading the same properties.
@@ -210,7 +247,7 @@ static void DPPeekNotifySource(id source, BOOL selection) {
 }
 
 @interface DPPeekChatBridge : NSObject
-@property (nonatomic, weak) DPPeekCard *peek;
+@property (nonatomic, weak) id<DPPeekChatSession> peek;
 @property (nonatomic, strong) id page;
 @property (nonatomic, weak) id source;
 @property (nonatomic, copy) NSArray<NSString *> *keys;
@@ -219,7 +256,7 @@ static void DPPeekNotifySource(id source, BOOL selection) {
 
 @implementation DPPeekChatBridge
 
-- (instancetype)initWithPeek:(DPPeekCard *)peek {
+- (instancetype)initWithPeek:(id<DPPeekChatSession>)peek {
     if (!(self = [super init])) return nil;
     _peek = peek;
     _page = peek.page;
@@ -240,8 +277,8 @@ static void DPPeekNotifySource(id source, BOOL selection) {
         page = _page;
         source = _source;
     }
-    DPPeekCard *peek = self.peek;
-    if (!DPPeek.on || !page || !source || !peek || peek.closing || peek.isHiddenOrHasHiddenAncestor) return;
+    id<DPPeekChatSession> peek = self.peek;
+    if (!DPPeekChatEnabled() || !page || !source || !peek || peek.closing || peek.isHiddenOrHasHiddenAncestor) return;
     if ([keyPath isEqualToString:@"isLoading"] && [DPValueForKey(page, @"isLoading") boolValue]) return;
     DPPeekNotifySource(source, [keyPath isEqualToString:@"selectedText"]);
     DPPeekChatSyncAllChips();
@@ -273,9 +310,9 @@ static void DPPeekNotifySource(id source, BOOL selection) {
 
 @end
 
-void DPPeekChatAttach(DPPeekCard *peek) {
+void DPPeekChatAttach(id<DPPeekChatSession> peek) {
     DPPeekChatDetachQuiet(peek);
-    if (!DPPeek.on || !peek || peek.closing || !peek.page || !peek.source || peek.page == peek.source) return;
+    if (!DPPeekChatEnabled() || !peek || peek.closing || !peek.page || !peek.source || peek.page == peek.source) return;
     peek.chatBridge = [[DPPeekChatBridge alloc] initWithPeek:peek];
     DPPeekNotifySource(peek.source, YES);
     DPPeekChatSyncAllChips();
@@ -285,14 +322,14 @@ void DPPeekChatDetachBridge(id bridge) {
     if ([bridge isKindOfClass:DPPeekChatBridge.class]) [(DPPeekChatBridge *)bridge detach];
 }
 
-void DPPeekChatDetachQuiet(DPPeekCard *peek) {
+void DPPeekChatDetachQuiet(id<DPPeekChatSession> peek) {
     DPPeekChatBridge *bridge = peek.chatBridge;
     if (!bridge) return;
     peek.chatBridge = nil;
     [bridge detach];
 }
 
-void DPPeekChatDetach(DPPeekCard *peek) {
+void DPPeekChatDetach(id<DPPeekChatSession> peek) {
     DPPeekChatBridge *bridge = peek.chatBridge;
     if (!bridge) return;
     BOOL wasHidden = peek.isHiddenOrHasHiddenAncestor;
@@ -302,8 +339,8 @@ void DPPeekChatDetach(DPPeekCard *peek) {
     DPPeekChatSyncAllChips();
 }
 
-void DPPeekChatVisibilityDidChange(DPPeekCard *peek) {
-    if (!DPPeek.on || !peek || peek.closing || !peek.source) return;
+void DPPeekChatVisibilityDidChange(id<DPPeekChatSession> peek) {
+    if (!DPPeekChatEnabled() || !peek || peek.closing || !peek.source) return;
     DPPeekNotifySource(peek.source, YES);
     DPPeekChatSyncAllChips();
 }

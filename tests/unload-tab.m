@@ -4,7 +4,11 @@
 #import "Patches/PinnedTabCloseButton/PinnedTabs.h"
 #import "Patches/CommandBar/Tabs.h"
 #import <objc/message.h>
+#import "Patches/PinnedTabCloseButton/PinnedTabMinusButton.m"
 #import "watchdog.h"
+#import "peek-classes.h"
+
+DPPatch DPPinnedTabCloseButton;
 
 void *swift_unknownObjectWeakLoadStrong(void *ref) {
     return ref && *(__unsafe_unretained id *)ref ? (__bridge_retained void *)*(__unsafe_unretained id *)ref : NULL;
@@ -137,13 +141,49 @@ static void Check(BOOL ok, NSString *msg) {
 }
 @end
 
-@interface _TtC5TabUI33TabWebContentAttributesController : NSObject {
+@interface _TtC5TabUI33TabWebContentAttributesController : NSObject
+@end
+@implementation _TtC5TabUI33TabWebContentAttributesController
+@end
+
+// Dia 1.58 and 1.59 keep the flag as isInFavoritesOrPinnedContainer and the page as activeURL.
+@interface DPAttributes159 : _TtC5TabUI33TabWebContentAttributesController {
 @public
     BOOL isInFavoritesOrPinnedContainer;
     void *activeURL;
 }
 @end
-@implementation _TtC5TabUI33TabWebContentAttributesController
+@implementation DPAttributes159
+@end
+
+// Dia 1.60 renamed the flag to isPinned and replaced activeURL with active, an optional struct whose bytes aren't zero when it is nil.
+@interface DPAttributes160 : _TtC5TabUI33TabWebContentAttributesController {
+@public
+    BOOL isPinned;
+    uint64_t active[6];
+}
+@property (nonatomic, strong) id activeValue;
+@end
+@implementation DPAttributes160
+- (instancetype)init {
+    if ((self = [super init])) memset(active, 0xA5, sizeof active);
+    return self;
+}
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"active"] ? self.activeValue : nil; }
+@end
+
+// A flag but no way to tell if a page is open, as after another rename.
+@interface DPAttributes160Renamed : _TtC5TabUI33TabWebContentAttributesController {
+@public
+    BOOL isPinned;
+}
+@end
+@implementation DPAttributes160Renamed
+@end
+
+@interface DPAttributesUnknown : _TtC5TabUI33TabWebContentAttributesController
+@end
+@implementation DPAttributesUnknown
 @end
 
 @interface _TtC5TabUI20TabContentController : NSObject {
@@ -190,6 +230,7 @@ static void Check(BOOL ok, NSString *msg) {
 @interface _TtC5TabUI14TabContentView : NSView {
 @public
     id viewModel;
+    NSButton *$__lazy_storage_$_closeButton;
 }
 @property (nonatomic, strong) _TtC5TabUI20TabContentController *retainedController;
 @property (nonatomic) NSInteger closeClicks;
@@ -269,6 +310,11 @@ static void Check(BOOL ok, NSString *msg) {
 @implementation DPPeekCard
 @end
 
+@interface DPTestPeekHostView : NSView
+@end
+@implementation DPTestPeekHostView
+@end
+
 @interface _TtC18ExtensionSidePanel23WebContentContainerView : NSView
 @end
 @implementation _TtC18ExtensionSidePanel23WebContentContainerView
@@ -321,14 +367,9 @@ static DPTestWindow *MakeWindow(NSString *windowId) {
     return win;
 }
 
-static _TtC5TabUI7TabView *MakeTabView(DPTestWindow *win, NSString *tabID, NSString *contentID, NSString *urlStr,
-                                       BOOL isPinned, BOOL isOpenPinned, NSString *selectionStyle,
-                                       _TtC5TabUI14TabContentView **outPane) {
-    _TtC5TabUI33TabWebContentAttributesController *attrs = [_TtC5TabUI33TabWebContentAttributesController new];
-    attrs->isInFavoritesOrPinnedContainer = isPinned;
-    NSURL *url = urlStr ? [NSURL URLWithString:urlStr] : nil;
-    attrs->activeURL = isOpenPinned ? (__bridge void *)url : NULL;
-
+static _TtC5TabUI7TabView *MakeTabViewWith(DPTestWindow *win, _TtC5TabUI33TabWebContentAttributesController *attrs, NSString *tabID,
+                                           NSString *contentID, NSURL *url, NSString *selectionStyle,
+                                           _TtC5TabUI14TabContentView **outPane) {
     _TtC5TabUI20TabContentController *ctrl = [_TtC5TabUI20TabContentController new];
     ctrl->attributesController = attrs;
     ctrl.tabID = tabID;
@@ -363,6 +404,25 @@ static _TtC5TabUI7TabView *MakeTabView(DPTestWindow *win, NSString *tabID, NSStr
     [win.contentView addSubview:tab];
     if (outPane) *outPane = pane;
     return tab;
+}
+
+static _TtC5TabUI7TabView *MakeTabView(DPTestWindow *win, NSString *tabID, NSString *contentID, NSString *urlStr,
+                                       BOOL isPinned, BOOL isOpenPinned, NSString *selectionStyle,
+                                       _TtC5TabUI14TabContentView **outPane) {
+    NSURL *url = urlStr ? [NSURL URLWithString:urlStr] : nil;
+    DPAttributes159 *attrs = [DPAttributes159 new];
+    attrs->isInFavoritesOrPinnedContainer = isPinned;
+    attrs->activeURL = isOpenPinned ? (__bridge void *)url : NULL;
+    return MakeTabViewWith(win, attrs, tabID, contentID, url, selectionStyle, outPane);
+}
+
+static _TtC5TabUI7TabView *MakeTabView160(DPTestWindow *win, NSString *tabID, NSString *contentID, NSString *urlStr,
+                                          BOOL isPinned, BOOL isOpen, NSString *selectionStyle,
+                                          _TtC5TabUI14TabContentView **outPane) {
+    DPAttributes160 *attrs = [DPAttributes160 new];
+    attrs->isPinned = isPinned;
+    attrs.activeValue = isOpen ? [NSObject new] : nil;
+    return MakeTabViewWith(win, attrs, tabID, contentID, urlStr ? [NSURL URLWithString:urlStr] : nil, selectionStyle, outPane);
 }
 
 static _TtC5TabUI15TabDockItemView *MakeDockItem(DPTestWindow *win, NSString *itemID, id contentControllers,
@@ -667,6 +727,125 @@ static void TestDockAndTopTabPinnedTabs(_TtC3ADK18WebContentChromium *chromium) 
     [win close];
 }
 
+static void TestDia160Attributes(_TtC3ADK18WebContentChromium *chromium) {
+    DPTestWindow *win = MakeWindow(@"WIN-160");
+    NSString *regTabID = @"71111111-1111-1111-1111-111111111111";
+    NSString *regPaneID = @"71111111-1111-1111-1111-111111111112";
+    NSString *homeTabID = @"72222222-2222-2222-2222-222222222221";
+    NSString *homePaneID = @"72222222-2222-2222-2222-222222222222";
+    NSString *openTabID = @"73333333-3333-3333-3333-333333333331";
+    NSString *openPaneID = @"73333333-3333-3333-3333-333333333332";
+    NSString *closedTabID = @"74444444-4444-4444-4444-444444444441";
+    NSString *closedPaneID = @"74444444-4444-4444-4444-444444444442";
+
+    _TtC5TabUI14TabContentView *regPane = nil, *homePane = nil, *openPane = nil, *closedPane = nil;
+    _TtC5TabUI7TabView *regTab = MakeTabView160(win, regTabID, regPaneID, @"https://reg160.test/", NO, YES, @"primary", &regPane);
+    _TtC5TabUI7TabView *homeTab = MakeTabView160(win, homeTabID, homePaneID, @"https://home160.test/", YES, YES, @"none", &homePane);
+    _TtC5TabUI7TabView *openTab = MakeTabView160(win, openTabID, openPaneID, @"https://open160.test/", YES, YES, @"none", &openPane);
+    _TtC5TabUI7TabView *closedTab = MakeTabView160(win, closedTabID, closedPaneID, @"https://closed160.test/", YES, NO, @"none", &closedPane);
+    DPAttributes160 *closedAttrs = (DPAttributes160 *)closedPane.retainedController->attributesController;
+    Check(closedAttrs->active[0] != 0 && DPSwiftValue(closedAttrs, @"active") == nil, @"1.60 closed pane has bytes in active but no value");
+
+    Check(DPIsOpenPinned(openPane) && DPIsOpenPinned(homePane), @"1.60 pinned panes with an active page are open");
+    Check(!DPIsOpenPinned(closedPane), @"1.60 pinned pane without an active page is closed, whatever its bytes");
+    Check(!DPIsOpenPinned(regPane), @"1.60 unpinned pane is never an open pinned one");
+    DPAttributes160 *flipped = (DPAttributes160 *)openPane.retainedController->attributesController;
+    flipped->isPinned = NO;
+    Check(!DPIsOpenPinned(openPane), @"1.60 isPinned off makes a pane unpinned");
+    flipped->isPinned = YES;
+
+    DPTestScriptWindow *sw = [DPTestScriptWindow new];
+    sw.windowId = @"WIN-160";
+    DPTestScriptTab *stReg = MakeScriptTab(regTabID, @"https://reg160.test/");
+    sw.appleScriptTabs = @[stReg, MakeScriptTab(homeTabID, @"https://home160.test/"), MakeScriptTab(openTabID, @"https://open160.test/"),
+                           MakeScriptTab(closedTabID, @"https://closed160.test/")];
+    sw.activeTab = stReg;
+    DPTestAppDelegate *appDel = [DPTestAppDelegate new];
+    appDel.appleScriptWindows = @[sw];
+    NSApp.delegate = appDel;
+
+    ArcWebContents *regPage = MakePage(win, regPaneID, @"https://reg160.test/", 2, nil);
+    ArcWebContents *homePage = MakePage(win, homePaneID, @"https://home160.test/", 0, nil);
+    ArcWebContents *closedPage = MakePage(nil, nil, @"https://closed160.test/", 0, nil);
+
+    Check([DPTabContextMenu(closedTab) itemWithTitle:@"Unload Tab"] == nil, @"1.60 closed pinned tab never offers Unload Tab even with a page at its URL");
+
+    NSMenuItem *homeItem = [DPTabContextMenu(homeTab) itemWithTitle:@"Unload Tab"];
+    Check(homeItem != nil && homeItem.enabled, @"1.60 open pinned tab offers enabled Unload Tab");
+    homePage.onDiscard = ^(ArcWebContents *p) { [chromium webContents:p finalizeDiscardRequest:YES]; };
+    Trigger(homeItem);
+    Check(homePage.discardCount == 1 && homePane.closeClicks == 0, @"1.60 open pinned tab unloads via discard");
+    Check([DPTabContextMenu(homeTab) itemWithTitle:@"Unload Tab"] == nil, @"1.60 discarded pinned tab hides Unload Tab");
+
+    NSMenuItem *openItem = [DPTabContextMenu(openTab) itemWithTitle:@"Unload Tab"];
+    Check(openItem != nil && openItem.enabled, @"1.60 untracked open pinned tab falls back to keep-pinned close");
+    Trigger(openItem);
+    Check(openPane.closeClicks == 1 && openPane.styleAtClose == 1 && DPTakeOwnClose(), @"1.60 fallback closes the page but keeps the tab pinned");
+
+    Check([DPTabContextMenu(regTab) itemWithTitle:@"Unload Tab"] != nil, @"1.60 unpinned tab offers Unload Tab");
+    NSString *err = DPUnloadTab.verify(&DPUnloadTab);
+    Check(err == nil, [NSString stringWithFormat:@"1.60 verifies (got: %@)", err]);
+
+    id openAttrs = openPane.retainedController->attributesController;
+    for (id replacement in @[ [DPAttributes160Renamed new], [DPAttributesUnknown new] ]) {
+        openPane.retainedController->attributesController = replacement;
+        err = DPUnloadTab.verify(&DPUnloadTab);
+        Check([err isEqualToString:@"can't tell which pinned tabs are unloaded"],
+              [NSString stringWithFormat:@"%@ fails verify (got: %@)", NSStringFromClass([replacement class]), err]);
+    }
+    openPane.retainedController->attributesController = openAttrs;
+    DPUnloadTab.on = NO;
+    openPane.retainedController->attributesController = [DPAttributesUnknown new];
+    Check(DPUnloadTab.verify(&DPUnloadTab) == nil, @"1.60 unknown attributes pass verify while off");
+    openPane.retainedController->attributesController = openAttrs;
+    DPUnloadTab.on = YES;
+
+    // Minus button: the same attributes tell it which tabs have a page open.
+    DPMinus = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Close"];
+    NSImage *dia = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close"];
+    for (_TtC5TabUI14TabContentView *pane in @[ regPane, homePane, openPane, closedPane ]) {
+        pane->$__lazy_storage_$_closeButton = [NSButton new];
+        pane->$__lazy_storage_$_closeButton.image = dia;
+    }
+    [win.contentView layoutSubtreeIfNeeded];
+    Check(!openPane.needsLayout && !closedPane.needsLayout, @"1.60 panes settled layout");
+
+    DPPinnedTabCloseButton.on = NO;
+    Check(DPVerifyPinnedTabMinusButton(&DPPinnedTabMinusButton) == nil, @"1.60 minus button verifies while off");
+    DPPinnedTabCloseButton.on = YES;
+    DPPinnedTabMinusButton.on = YES;
+    err = DPVerifyPinnedTabMinusButton(&DPPinnedTabMinusButton);
+    Check([err isEqualToString:@"open pinned tab has no minus button"], [NSString stringWithFormat:@"1.60 open pinned pane wants the minus button (got: %@)", err]);
+    openPane->$__lazy_storage_$_closeButton.image = DPMinus;
+    homePane->$__lazy_storage_$_closeButton.image = DPMinus;
+    err = DPVerifyPinnedTabMinusButton(&DPPinnedTabMinusButton);
+    Check(err == nil, [NSString stringWithFormat:@"1.60 minus button verifies on open pinned panes only (got: %@)", err]);
+    closedPane->$__lazy_storage_$_closeButton.image = DPMinus;
+    err = DPVerifyPinnedTabMinusButton(&DPPinnedTabMinusButton);
+    Check(err == nil, @"1.60 a closed pinned pane may keep a minus button until it lays out");
+    DPPinnedTabMinusButton.on = NO;
+    err = DPVerifyPinnedTabMinusButton(&DPPinnedTabMinusButton);
+    Check([err isEqualToString:@"tab keeps the minus button"], [NSString stringWithFormat:@"1.60 minus button must go when off (got: %@)", err]);
+    DPPinnedTabMinusButton.on = YES;
+    closedPane->$__lazy_storage_$_closeButton.image = dia;
+    for (id replacement in @[ [DPAttributes160Renamed new], [DPAttributesUnknown new] ]) {
+        openPane.retainedController->attributesController = replacement;
+        err = DPVerifyPinnedTabMinusButton(&DPPinnedTabMinusButton);
+        Check([err isEqualToString:@"can't tell which tabs have a page open"],
+              [NSString stringWithFormat:@"%@ fails minus button verify (got: %@)", NSStringFromClass([replacement class]), err]);
+    }
+    openPane.retainedController->attributesController = openAttrs;
+    DPPinnedTabMinusButton.on = NO;
+    DPPinnedTabCloseButton.on = NO;
+
+    [chromium webContents:regPage didCloseWithSessionID:@40];
+    [chromium webContents:homePage didCloseWithSessionID:@41];
+    [chromium webContents:closedPage didCloseWithSessionID:@42];
+    NSApp.delegate = nil;
+    win.mockVisible = NO;
+    [win close];
+}
+
 static void TestMultiWindowSyncedAndSharedURL(_TtC3ADK18WebContentChromium *chromium) {
     DPTestWindow *win1 = MakeWindow(@"WIN-S1");
     DPTestWindow *win2 = MakeWindow(@"WIN-S2");
@@ -868,6 +1047,24 @@ static void TestNonTabIsolationAndEdgeCases(_TtC3ADK18WebContentChromium *chromi
     [chatPanel addSubview:chatPage.nativeView];
     [chatPage setVisibility:2];
 
+    // Dia's own Peek mounts a pane of its own inside its host, so the page sits under a ContentPaneView that is no tab's.
+    DPTestPeekHostView *peekHost = [[DPTestPeekHostView alloc] initWithFrame:win.contentView.bounds];
+    [win.contentView addSubview:peekHost];
+    _TtC11ContentPane15ContentPaneView *peekPane = [[_TtC11ContentPane15ContentPaneView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    peekPane.contentPaneID = @"D4444444-4444-4444-4444-444444444442";
+    [peekHost addSubview:peekPane];
+    ArcWebContents *nativePeek = [ArcWebContents new];
+    nativePeek.url = [NSURL URLWithString:@"https://shared-peek.test/"];
+    nativePeek.nativeView = [[NSView alloc] initWithFrame:peekPane.bounds];
+    [peekPane addSubview:nativePeek.nativeView];
+    [nativePeek setVisibility:2];
+    Check(!DPPageIsTracked(nativePeek) && DPPageForPane(win, @"D4444444-4444-4444-4444-444444444442") == nil,
+          @"a native Peek's page under its own ContentPaneView is excluded from tracking");
+    [nativePeek setVisibility:0];
+    DPRecordVisiblePanePages();
+    Check(!DPPageIsTracked(nativePeek) && DPPageForPane(win, @"D4444444-4444-4444-4444-444444444442") == nil,
+          @"and recording the visible panes doesn't take it back");
+
     Check([DPTabContextMenu(coldDock) itemWithTitle:@"Unload Tab"] == nil,
           @"cold pinned tab never matches Peek, popup, or Side Chat WebContents at same URL");
 
@@ -875,8 +1072,9 @@ static void TestNonTabIsolationAndEdgeCases(_TtC3ADK18WebContentChromium *chromi
     NSMenuItem *bgItem = [DPTabContextMenu(bgDock) itemWithTitle:@"Unload Tab"];
     Check(bgItem != nil && bgItem.enabled, @"real background tab matches cleanly despite non-tab WebContents at same URL");
     Trigger(bgItem);
-    Check(realBgPage.discardCount == 1 && markedPeek.discardCount == 0 && extPage.discardCount == 0 && peekPage.discardCount == 0 && popupPage.discardCount == 0,
-          @"only real tab page is discarded; Peek, ExtensionSidePanel, and popup pages remain untouched");
+    Check(realBgPage.discardCount == 1 && markedPeek.discardCount == 0 && extPage.discardCount == 0 && peekPage.discardCount == 0 && popupPage.discardCount == 0
+              && nativePeek.discardCount == 0,
+          @"only real tab page is discarded; Peek, native Peek, ExtensionSidePanel, and popup pages remain untouched");
 
     __block BOOL raceSwitched = NO;
     stCold.onFocus = ^(DPTestScriptTab *t) {
@@ -977,6 +1175,7 @@ static void TestTabBeforeInHoldingProfile(void) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        Check(DPTestPeekNamesOnly(NO), @"only this Dia's Peek host class is registered");
         DPArmTestWatchdog(120);
         DPUnloadTab.install();
         DPUnloadTab.on = YES;
@@ -986,6 +1185,8 @@ int main(void) {
         TestRegularAndSidebarPinnedTabs(chromium);
         DPStage("TestDockAndTopTabPinnedTabs");
         TestDockAndTopTabPinnedTabs(chromium);
+        DPStage("TestDia160Attributes");
+        TestDia160Attributes(chromium);
         DPStage("TestMultiWindowSyncedAndSharedURL");
         TestMultiWindowSyncedAndSharedURL(chromium);
         DPStage("TestOffPausedAndVerify");

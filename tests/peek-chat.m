@@ -26,6 +26,7 @@ static int gChatMenuTriggers, gNewChatTriggers, gExtMenuTriggers, gChatButtonCli
 
 @implementation ArcWebContents
 - (NSView *)createPaneHostView { return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)]; }
+- (void)setTopBandColorDelegate:(id)delegate {}
 - (void)attachToPaneHostView:(NSView *)host { self.attachedHost = host; }
 - (void)detachFromPaneHostView:(NSView *)host { if (self.attachedHost == host) self.attachedHost = nil; }
 - (void)close {}
@@ -287,6 +288,22 @@ static NSEvent *MakeKeyEvent(NSWindow *window, NSString *chars, unsigned short c
                         windowNumber:window.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
                            isARepeat:NO keyCode:code];
 }
+
+@interface DPNativeSession : NSObject <DPPeekChatSession>
+@property (nonatomic, strong) id page;
+@property (nonatomic, weak) id source;
+@property (nonatomic, weak) NSWindow *window;
+@property (nonatomic) BOOL closing, isHiddenOrHasHiddenAncestor;
+@property (nonatomic, strong) id chatBridge;
+@end
+@implementation DPNativeSession
+@end
+
+static DPNativeSession *gNativeSession;
+static BOOL gNativeOn;
+static BOOL DPNativeEnabled(void) { return gNativeOn; }
+static id<DPPeekChatSession> DPNativeInWindow(NSWindow *window) { return gNativeSession.window == window ? gNativeSession : nil; }
+static id<DPPeekChatSession> DPNativeForSource(id webContents) { return gNativeSession.source == webContents ? gNativeSession : nil; }
 
 int main(void) {
     @autoreleasepool {
@@ -762,6 +779,24 @@ int main(void) {
               "a reused same-domain chip is not claimed by Peek");
         [reused removeFromSuperview];
 
+        // Dia can detach a claimed chip from the window while Peek is open; turning Peek off still hands it its own text.
+        chip->$__lazy_storage_$_titleView.stringValue = @"Parent Page";
+        [chip layout];
+        [chip removeFromSuperview];
+        CHECK([chip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"IANA-managed Reserved Domains"],
+              "a chip Dia detached from the window is still showing the Peek page");
+        DPPeek.on = NO;
+        DPPeekChatSyncAll();
+        CHECK([chip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"Parent Page"] &&
+              [chip->$__lazy_storage_$_subtitleView.stringValue isEqualToString:@"parent.example"] &&
+              chip->$__lazy_storage_$_iconView.image == parentIcon,
+              "a claimed chip detached from the window gets its own title, domain and icon back");
+        DPPeek.on = YES;
+        [window.contentView addSubview:chip];
+        [chip layout];
+        CHECK([chip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"IANA-managed Reserved Domains"],
+              "a chip Dia brings back is claimed for the Peek page again");
+
         [chip removeFromSuperview];
         [otherChip removeFromSuperview];
 
@@ -952,6 +987,149 @@ int main(void) {
             [peekA handOverTo:nil attach:nil];
             [peekC handOverTo:nil attach:nil];
             gActiveTabID = @"tab-1";
+        }
+
+        {
+            DPPeek.on = NO;
+            DPPeekRegisterChatProvider(DPNativeEnabled, DPNativeInWindow, DPNativeForSource);
+            ArcWebContents *nativePage = [ArcWebContents new];
+            nativePage.tag = @"native";
+            nativePage.url = [NSURL URLWithString:@"https://native.example/doc"];
+            nativePage.title = @"Native Doc";
+            nativePage.selectedText = @"native-selection";
+            NSImage *nativeIcon = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+            nativePage.favicon = nativeIcon;
+            DPNativeSession *session = [DPNativeSession new];
+            session.page = nativePage;
+            session.source = source;
+            session.window = window;
+            gNativeSession = session;
+
+            _TtC11Attachments18AttachmentCellView *nativeChip = [[_TtC11Attachments18AttachmentCellView alloc] initWithFrame:NSMakeRect(0, 0, 184, 54)];
+            nativeChip->$__lazy_storage_$_titleView = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 120, 16)];
+            nativeChip->$__lazy_storage_$_subtitleView = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 120, 14)];
+            nativeChip->$__lazy_storage_$_iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 16, 16)];
+            for (NSView *part in @[ nativeChip->$__lazy_storage_$_titleView, nativeChip->$__lazy_storage_$_subtitleView, nativeChip->$__lazy_storage_$_iconView ])
+                [nativeChip addSubview:part];
+            nativeChip->$__lazy_storage_$_titleView.stringValue = @"Parent Page";
+            nativeChip->$__lazy_storage_$_subtitleView.stringValue = @"parent.example";
+            NSImage *nativeParentIcon = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+            nativeChip->$__lazy_storage_$_iconView.image = nativeParentIcon;
+            [window.contentView addSubview:nativeChip];
+
+            __block NSDictionary *nativeExtracted = nil;
+            void (^extractSource)(void) = ^{ [extractor getExtractedContentForWebContents:source completion:^(NSDictionary *c) { nativeExtracted = c; }]; };
+            BOOL (^chipIsParent)(void) = ^BOOL {
+                return [nativeChip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"Parent Page"] &&
+                       [nativeChip->$__lazy_storage_$_subtitleView.stringValue isEqualToString:@"parent.example"] &&
+                       nativeChip->$__lazy_storage_$_iconView.image == nativeParentIcon;
+            };
+
+            CHECK(!DPPeekChatEnabled(), "native chat provider off and DPPeek off: chat context is disabled");
+            [nativeChip layout];
+            extractSource();
+            CHECK(chipIsParent() && [nativeExtracted[@"tag"] isEqualToString:@"parent"], "a disabled native provider leaves the chip and extraction alone");
+            DPPeekChatAttach(session);
+            CHECK(session.chatBridge == nil, "a disabled native provider gets no KVO bridge");
+
+            gNativeOn = YES;
+            CHECK(DPPeekChatEnabled(), "an enabled native provider turns chat context on with DPPeek off");
+            int nativeSel = kvo.selectedHits, nativeIn = kvo.inputHits;
+            DPPeekChatAttach(session);
+            CHECK(session.chatBridge != nil, "an enabled native provider gets a KVO bridge");
+            CHECK(kvo.selectedHits == nativeSel + 1 && kvo.inputHits == nativeIn + 1, "attaching a native session notifies source selectedText and inputEvent KVO");
+            CHECK([kvo.lastSeenSelected isEqualToString:@"native-selection"], "source selectedText reads the native page selection on attach");
+            CHECK(DPPeekChatSessionIn(window) == session && DPPeekChatSessionFor(source) == session, "the native session is found by window and by source");
+            CHECK(DPPeekChatSessionFor(other) == nil, "a native session claims only its own source");
+
+            [nativeChip layout];
+            CHECK([nativeChip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"Native Doc"] &&
+                  [nativeChip->$__lazy_storage_$_subtitleView.stringValue isEqualToString:@"native.example"] &&
+                  nativeChip->$__lazy_storage_$_iconView.image == nativeIcon,
+                  "the current-page chip takes the native page title, domain and icon");
+            extractSource();
+            CHECK([nativeExtracted[@"tag"] isEqualToString:@"native"], "page extraction routes to the native page");
+            [extractor getExtractedContentForWebContents:other completion:^(NSDictionary *c) { nativeExtracted = c; }];
+            CHECK([nativeExtracted[@"tag"] isEqualToString:@"other"], "page extraction for another tab is untouched by the native session");
+            CHECK([source.title isEqualToString:@"Parent Page"], "reads outside extraction still see the parent tab");
+
+            nativeSel = kvo.selectedHits;
+            nativePage.selectedText = @"native-edited";
+            CHECK(kvo.selectedHits == nativeSel + 1 && [kvo.lastSeenSelected isEqualToString:@"native-edited"],
+                  "a native page selection change notifies source KVO through the bridge");
+            nativePage.title = @"Native Doc Two";
+            [nativeChip layout];
+            CHECK([nativeChip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"Native Doc Two"], "navigating inside the native page re-labels the chip");
+
+            session.isHiddenOrHasHiddenAncestor = YES;
+            DPPeekChatVisibilityDidChange(session);
+            [nativeChip layout];
+            extractSource();
+            CHECK(chipIsParent() && [nativeExtracted[@"tag"] isEqualToString:@"parent"], "a hidden native session restores the chip and extraction");
+            nativeSel = kvo.selectedHits;
+            nativePage.selectedText = @"while-hidden";
+            CHECK(kvo.selectedHits == nativeSel, "a hidden native session's page changes don't notify the source");
+            session.isHiddenOrHasHiddenAncestor = NO;
+            DPPeekChatVisibilityDidChange(session);
+            DPPeekChatSyncWindow(window);
+            CHECK([nativeChip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"Native Doc Two"], "DPPeekChatSyncWindow re-claims the chip once the session shows again");
+            session.closing = YES;
+            extractSource();
+            CHECK([nativeExtracted[@"tag"] isEqualToString:@"parent"], "a closing native session is never routed to");
+            session.closing = NO;
+
+            gNativeOn = NO;
+            nativeSel = kvo.selectedHits;
+            nativeIn = kvo.inputHits;
+            DPPeekChatSyncAll();
+            extractSource();
+            CHECK(chipIsParent(), "turning the native provider off restores the chip title, domain and icon");
+            CHECK([nativeExtracted[@"tag"] isEqualToString:@"parent"], "turning the native provider off restores extraction");
+            nativePage.selectedText = @"after-off";
+            nativePage.url = [NSURL URLWithString:@"https://native.example/next"];
+            CHECK(kvo.selectedHits == nativeSel && kvo.inputHits == nativeIn, "a bridge left over from a turned-off provider notifies nothing");
+            CHECK([source.selectedText isEqualToString:@"parent-selection"], "the source's own selection is back once the provider is off");
+
+            gNativeOn = YES;
+            DPPeekChatSyncAll();
+            CHECK([nativeChip->$__lazy_storage_$_titleView.stringValue isEqualToString:@"Native Doc Two"], "turning the provider back on re-claims the chip");
+            nativeSel = kvo.selectedHits;
+            DPPeekChatDetach(session);
+            CHECK(session.chatBridge == nil && kvo.selectedHits == nativeSel + 1, "detaching a native session notifies the source once to restore context");
+            DPPeekChatDetach(session);
+            nativeSel = kvo.selectedHits;
+            nativePage.selectedText = @"after-detach";
+            CHECK(kvo.selectedHits == nativeSel, "a detached native page no longer forwards KVO to the source");
+
+            DPPeekChatAttach(session);
+            CHECK(session.chatBridge != nil, "a native session can attach again");
+            DPPeekChatDetachQuiet(session);
+            CHECK(session.chatBridge == nil, "a quiet detach drops the bridge");
+
+            __weak DPNativeSession *weakSession = nil;
+            __weak id weakBridge = nil;
+            @autoreleasepool {
+                DPNativeSession *dying = [DPNativeSession new];
+                dying.page = nativePage;
+                dying.source = source;
+                dying.window = window;
+                weakSession = dying;
+                DPPeekChatAttach(dying);
+                weakBridge = dying.chatBridge;
+                CHECK(weakBridge != nil, "a second native session gets its own bridge");
+            }
+            CHECK(weakSession == nil && weakBridge == nil, "dropping a native session deallocates it and its bridge without a retain cycle");
+            nativeSel = kvo.selectedHits;
+            nativePage.selectedText = @"after-dealloc";
+            CHECK(kvo.selectedHits == nativeSel, "KVO from a deallocated native session's page notifies nothing");
+
+            gNativeOn = NO;
+            gNativeSession = nil;
+            DPPeekRegisterChatProvider(NULL, NULL, NULL);
+            DPPeekChatSyncAll();
+            CHECK(!DPPeekChatEnabled() && chipIsParent(), "unregistering the native provider leaves chat context off and the chip restored");
+            [nativeChip removeFromSuperview];
+            DPPeek.on = YES;
         }
 
         [source removeObserver:kvo forKeyPath:@"selectedText"];

@@ -14,12 +14,26 @@ NSArray<NSView *> *DPFindViews(const char *name) {
 
 #import "Patches/PinnedTabCloseButton/PinnedTabCloseButton.m"
 
-@interface _TtC5TabUI33TabWebContentAttributesController : NSObject {
+@interface _TtC5TabUI33TabWebContentAttributesController : NSObject
+@end
+@implementation _TtC5TabUI33TabWebContentAttributesController
+@end
+
+// Dia 1.58 and 1.59 keep the flag as isInFavoritesOrPinnedContainer, 1.60 as isPinned.
+@interface DPAttributes159 : _TtC5TabUI33TabWebContentAttributesController {
 @public
     BOOL isInFavoritesOrPinnedContainer;
 }
 @end
-@implementation _TtC5TabUI33TabWebContentAttributesController
+@implementation DPAttributes159
+@end
+
+@interface DPAttributes160 : _TtC5TabUI33TabWebContentAttributesController {
+@public
+    BOOL isPinned;
+}
+@end
+@implementation DPAttributes160
 @end
 
 @interface _TtC5TabUI7TabView : NSView {
@@ -93,19 +107,30 @@ id DPAttributes(NSView *content) {
     return [content isKindOfClass:_TtC5TabUI14TabContentView.class] ? ((_TtC5TabUI14TabContentView *)content)->attributes : nil;
 }
 
-static _TtC5TabUI7TabView *NewTab(id controller, BOOL pinned, _TtC5TabUI14TabContentView **outContent, _TtC5TabUI33TabWebContentAttributesController **outAttrs) {
+static _TtC5TabUI7TabView *NewTabWith(id controller, id attrs, _TtC5TabUI14TabContentView **outContent) {
     _TtC5TabUI7TabView *tab = [[_TtC5TabUI7TabView alloc] initWithFrame:NSMakeRect(0, 0, 200, 32)];
     tab->controller = controller;
-    _TtC5TabUI33TabWebContentAttributesController *attrs = [_TtC5TabUI33TabWebContentAttributesController new];
-    attrs->isInFavoritesOrPinnedContainer = pinned;
     _TtC5TabUI14TabContentView *content = [[_TtC5TabUI14TabContentView alloc] initWithFrame:tab.bounds];
     content->attributes = attrs;
     [tab addSubview:content];
     [tab layoutSubtreeIfNeeded];
     tab->layoutCalls = 0;
     if (outContent) *outContent = content;
-    if (outAttrs) *outAttrs = attrs;
     return tab;
+}
+
+static _TtC5TabUI7TabView *NewTab(id controller, BOOL pinned, _TtC5TabUI14TabContentView **outContent, DPAttributes159 **outAttrs) {
+    DPAttributes159 *attrs = [DPAttributes159 new];
+    attrs->isInFavoritesOrPinnedContainer = pinned;
+    if (outAttrs) *outAttrs = attrs;
+    return NewTabWith(controller, attrs, outContent);
+}
+
+static _TtC5TabUI7TabView *NewTab160(id controller, BOOL pinned, _TtC5TabUI14TabContentView **outContent, DPAttributes160 **outAttrs) {
+    DPAttributes160 *attrs = [DPAttributes160 new];
+    attrs->isPinned = pinned;
+    if (outAttrs) *outAttrs = attrs;
+    return NewTabWith(controller, attrs, outContent);
 }
 
 static int failures;
@@ -130,7 +155,7 @@ int main(void) {
         cAlreadyAllowed->requestedCloseButtonStyle = 1;
 
         _TtC5TabUI14TabContentView *contentPinned = nil, *contentUnpinned = nil, *contentAllowed = nil;
-        _TtC5TabUI33TabWebContentAttributesController *attrsUnpinned = nil;
+        DPAttributes159 *attrsUnpinned = nil;
         _TtC5TabUI7TabView *tPinned = NewTab(cPinned, YES, &contentPinned, NULL);
         _TtC5TabUI7TabView *tUnpinned = NewTab(cUnpinnedLater, YES, &contentUnpinned, &attrsUnpinned);
         _TtC5TabUI7TabView *tAllowed = NewTab(cAlreadyAllowed, YES, &contentAllowed, NULL);
@@ -183,6 +208,46 @@ int main(void) {
         [tPinned layout];
         [tracker mouseEntered:nil];
         CHECK(cPinned->suppressesCloseButton == YES && DPCleared.count == 0, "hooks stay inert after turning OFF");
+
+        // Dia 1.60: the pinned flag is isPinned, and an unpinned tab isn't given back its suppression.
+        DPController158 *c160Pinned = [DPController158 new];
+        c160Pinned->suppressesCloseButton = YES;
+        DPController158 *c160Later = [DPController158 new];
+        c160Later->suppressesCloseButton = YES;
+        _TtC5TabUI14TabContentView *content160Pinned = nil, *content160Later = nil;
+        DPAttributes160 *attrs160Later = nil;
+        _TtC5TabUI7TabView *t160Pinned = NewTab160(c160Pinned, YES, &content160Pinned, NULL);
+        _TtC5TabUI7TabView *t160Later = NewTab160(c160Later, YES, &content160Later, &attrs160Later);
+        visibleTabs = @[t160Pinned, t160Later];
+        visibleContents = @[content160Pinned, content160Later];
+
+        DPPinnedTabCloseButton.on = YES;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        [t160Pinned layoutSubtreeIfNeeded];
+        [t160Later layoutSubtreeIfNeeded];
+        CHECK(!c160Pinned->suppressesCloseButton && !c160Later->suppressesCloseButton, "1.60 ON clears suppressesCloseButton on suppressed tabs");
+        CHECK(DPCleared.count == 2, "1.60 tracks the tabs this tweak changed");
+        attrs160Later->isPinned = NO;
+        DPPinnedTabCloseButton.on = NO;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        CHECK(c160Pinned->suppressesCloseButton == YES, "1.60 OFF restores suppressesCloseButton on pinned tab");
+        CHECK(c160Later->suppressesCloseButton == NO, "1.60 OFF does not suppress tab unpinned while ON");
+        CHECK(DPCleared.count == 0, "1.60 OFF empties DPCleared");
+        CHECK(!t160Pinned.needsLayout && DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 verifies after OFF");
+
+        DPController159 *c160Style = [DPController159 new];
+        c160Style->requestedCloseButtonStyle = 1;
+        _TtC5TabUI14TabContentView *content160Style = nil;
+        _TtC5TabUI7TabView *t160Style = NewTab160(c160Style, YES, &content160Style, NULL);
+        visibleTabs = @[t160Style];
+        visibleContents = @[content160Style];
+        DPPinnedTabCloseButton.on = YES;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        [t160Style layoutSubtreeIfNeeded];
+        CHECK(c160Style->requestedCloseButtonStyle == 1 && DPCleared.count == 0, "1.60 with requestedCloseButtonStyle safely no-ops");
+        CHECK(!t160Style.needsLayout && DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 with requestedCloseButtonStyle verifies while ON");
+        DPPinnedTabCloseButton.on = NO;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
 
         // Dia 1.59: suppressesCloseButton removed, requestedCloseButtonStyle present.
         DPController159 *c159 = [DPController159 new];

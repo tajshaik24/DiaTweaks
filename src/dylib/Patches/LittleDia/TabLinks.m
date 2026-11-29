@@ -52,6 +52,9 @@ static BOOL DPOpensInOwnProfile(id browser) {
 static BOOL DPInPeek(id page) {
     for (NSView *card in DPFindViews("DPPeekCard"))
         if (DPValueForKey(card, @"page") == page) return YES;
+    id native = [page respondsToSelector:@selector(nativeView)] ? DPMsg(page, @selector(nativeView)) : nil;
+    for (NSView *view = [native isKindOfClass:NSView.class] ? native : nil; view; view = view.superview)
+        if (DPIsKind(view, DPPeekHostViewName())) return YES;
     return NO;
 }
 

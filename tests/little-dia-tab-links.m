@@ -3,6 +3,7 @@
 #import "StdPatch/StdPatch.h"
 #import "Patches/LittleDia/LittleDia.h"
 #import "Commands/GroupTabs/GroupTabs.h"
+#import "peek-classes.h"
 
 DPPatch DPLittleDia;
 
@@ -59,11 +60,11 @@ void DPOpenTabLinkInLittleDia(NSURL *url, NSWindow *source) {
 @end
 
 @interface DPFakeTabState : NSObject
-@property (nonatomic, copy) NSString *text;
+@property (nonatomic, copy) NSString *text, *selectionStyle;
 @end
 @implementation DPFakeTabState
 - (NSString *)description { return self.text; }
-- (id)safeSwiftValueForKey:(NSString *)key { return nil; }
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqual:@"selectionStyle"] ? self.selectionStyle : nil; }
 @end
 
 @interface DPFakeState : NSObject
@@ -95,6 +96,7 @@ void DPOpenTabLinkInLittleDia(NSURL *url, NSWindow *source) {
 @interface DPFakePage : NSObject
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, copy) NSURL *url;
+@property (nonatomic, strong) NSView *nativeView;
 @end
 @implementation DPFakePage
 - (id)safeSwiftValueForKey:(NSString *)key { return [key isEqual:@"identifier"] ? self.identifier : nil; }
@@ -111,6 +113,11 @@ void DPOpenTabLinkInLittleDia(NSURL *url, NSWindow *source) {
 @property (nonatomic, weak) id page;
 @end
 @implementation DPPeekCard
+@end
+
+@interface DPTestPeekHostView : NSView
+@end
+@implementation DPTestPeekHostView
 @end
 
 static NSInteger gOriginalPolicy, gStayingPolicy = DPCurrentTab;
@@ -181,6 +188,7 @@ static void DPSettle(void) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        CHECK(DPTestPeekNamesOnly(NO), "only this Dia's Peek host class is registered");
         DPHookClass(object_getClass(NSEvent.class), @selector(modifierFlags), (IMP)DPEvent_modifierFlags);
         gWindow = [[DPVisibleWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 400, 300) styleMask:NSWindowStyleMaskBorderless
                                                        backing:NSBackingStoreBuffered defer:NO];
@@ -290,6 +298,52 @@ int main(void) {
         CHECK(DPDecide(page, DPMakeAction(sameSite, DPCurrentTab, 0), DPCurrentTab) == DPCurrentTab, "a link on a pinned row's own site stays in the row");
         DPSettle();
         CHECK(gOpened == 0, "same-site links stay put");
+
+        // Dia's own Peek mounts its page beside the tab rows, with the pinned tab behind it still selected.
+        state.selectionStyle = @"selected";
+        PumpFor(0.6);
+        DPFakePage *control = DPMakePage(@"22222222-2222-2222-2222-222222222222", @"https://control.example/");
+        CHECK(DPPageInPinnedRow(gWindow, control), "a page with no row of its own still falls back to the selected pinned tab");
+
+        DPTestPeekHostView *peekHost = [[DPTestPeekHostView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+        NSView *peekContainer = [[NSView alloc] initWithFrame:peekHost.bounds];
+        [peekHost addSubview:peekContainer];
+        [gWindow.contentView addSubview:peekHost];
+        DPFakePage *peeked = DPMakePage(@"33333333-3333-3333-3333-333333333333", @"https://peek.example/");
+        peeked.nativeView = [[NSView alloc] initWithFrame:peekContainer.bounds];
+        [peekContainer addSubview:peeked.nativeView];
+        CHECK(!DPPageInPinnedRow(gWindow, peeked), "a page in a native Peek is never taken for the pinned tab behind it");
+        CHECK(DPInPeek(peeked) && !DPInPeek(control), "a page mounted in a native Peek host counts as in Peek");
+
+        for (NSString *choice in @[ @"pinned", @"all" ]) {
+            gChoice = choice;
+            gOpened = 0;
+            PumpFor(0.6);
+            DPHover(peeked, target);
+            CHECK(DPDecide(peeked, DPMakeAction(target, DPForegroundTab, 0), DPForegroundTab) == DPForegroundTab,
+                  "a new-tab link clicked inside a native Peek stays Dia's");
+            CHECK(DPDecide(peeked, DPMakeAction(target, DPForegroundTab, 4), DPForegroundTab) == DPForegroundTab,
+                  "a target=_blank link clicked inside a native Peek stays Dia's");
+            CHECK(DPDecide(peeked, DPMakeAction(target, DPCurrentTab, 0), DPCurrentTab) == DPCurrentTab,
+                  "a link that leaves the Peek page's site navigates inside the native Peek");
+            DPSettle();
+            CHECK(gOpened == 0, "no link clicked inside a native Peek opens Little Dia");
+            gStayingPolicy = DPForegroundTab;
+            CHECK(DPDecide(peeked, DPMakeAction(target, DPForegroundTab, 0), DPForegroundTab) == DPForegroundTab,
+                  "an icon-only pinned tab's rule does not take a native Peek's link either");
+            gStayingPolicy = DPCurrentTab;
+            DPSettle();
+            CHECK(gOpened == 0, "a native Peek's link is not hijacked by the pinned tab behind it");
+        }
+        gChoice = @"all";
+        DPHover(control, target);
+        CHECK(DPDecide(control, DPMakeAction(target, DPForegroundTab, 0), DPForegroundTab) == DPIgnoreAction, "a tab's page outside Peek is still taken in All Tabs mode");
+        DPSettle();
+        CHECK(gOpened == 1, "a tab's page outside Peek still opens Little Dia");
+        [peekHost removeFromSuperview];
+        gChoice = @"pinned";
+        state.selectionStyle = nil;
+        gOpened = 0;
 
         CHECK(gOriginalCalls > 0, "Dia's own handler still runs");
 

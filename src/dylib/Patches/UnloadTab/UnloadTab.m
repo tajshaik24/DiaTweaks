@@ -8,9 +8,11 @@ static id DPControllerOf(NSView *view) {
 
 static BOOL DPIsClosedPinned(NSView *content) {
     __attribute__((objc_precise_lifetime)) id attributes = DPAttributes(content);
-    BOOL *pinned = DPIvar(attributes, "isInFavoritesOrPinnedContainer");
+    BOOL *pinned = DPPinnedIvar(attributes);
+    if (!pinned || !*pinned) return NO;
+    if (DPIvar(attributes, "active")) return DPSwiftValue(attributes, @"active") == nil;
     void **activeURL = DPIvar(attributes, "activeURL");
-    return pinned && *pinned && activeURL && !*activeURL;
+    return activeURL && !*activeURL;
 }
 
 static BOOL DPTabViewInfo(NSView *tab, NSString **outTabID, NSString **outContentID, NSURL **outURL) {
@@ -165,6 +167,8 @@ static NSString *DPVerifyTab(NSView *tab, BOOL on, BOOL dock, NSCountedSet<NSURL
         url = DPScriptTabURL(tab.window, tabID);
     } else {
         NSView *pane = DPFindView(tab, ^BOOL(NSView *v) { return DPIsKind(v, DPDiaTabContentView); });
+        id attributes = pane ? DPAttributes(pane) : nil;
+        if (attributes && !DPAttributesKnowOpenState(attributes)) return @"can't tell which pinned tabs are unloaded";
         if (pane && DPIsClosedPinned(pane)) return item ? @"closed pinned tab still offers Unload Tab" : nil;
         if (!DPTabViewInfo(tab, &tabID, &contentID, &url)) return nil;
     }

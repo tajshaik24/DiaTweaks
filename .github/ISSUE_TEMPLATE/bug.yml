@@ -124,6 +124,10 @@ body:
         - Peek on Shift-Click
         - Peek from Pinned Tabs
         - Drag Links to Peek
+        - Genie Animation for Peek
+        - AI Side Chat in Peek
+        - Preload Peek on Hover
+        - Show Peek Indicator on Tabs
         - Hide Link Address
         - uBlock Origin
         - Split TLS ClientHello

@@ -112,6 +112,21 @@ NSView *DPGoButton(NSView *toolbar) { return nil; }
 @implementation DPFakeNewTabPage
 @end
 
+@interface DPFakeTabListView : NSView
+- (void)handleBackgroundDoubleClick:(id)gesture;
+@end
+@implementation DPFakeTabListView
+- (void)handleBackgroundDoubleClick:(id)gesture {}
+@end
+
+// Dia's Swift AppDelegate computes a fresh DiaAppleScriptWindow snapshot per KVC read with no backing ivar.
+@interface DPSnapshotAppDelegate : NSObject <NSApplicationDelegate>
+@property(copy) NSArray *(^snapshot)(void);
+@end
+@implementation DPSnapshotAppDelegate
+- (NSArray *)appleScriptWindows { return self.snapshot ? self.snapshot() : @[]; }
+@end
+
 @interface DPFakePopoverText : NSTextView
 @end
 @implementation DPFakePopoverText
@@ -180,9 +195,11 @@ static NSWindow *DPApp_mainWindow(NSApplication *self, SEL _cmd) { return gMainW
 @interface DPFakeTab : NSObject
 @property(copy) NSString *tabId, *URL;
 @property BOOL closed;
+@property(copy) void (^onFocus)(DPFakeTab *tab);
 @end
 @implementation DPFakeTab
 - (void)close:(id)sender { self.closed = YES; }
+- (void)focus:(id)sender { if (self.onFocus) self.onFocus(self); }
 @end
 
 @interface DPFakeSpace : NSObject
@@ -326,6 +343,9 @@ static DPCommandBarOverlay *DPOpenBar(Class pageCls, NSString *name, BOOL panelF
 }
 
 static BOOL DPRecentHas(NSWindow *window, NSString *tabID) { return [(NSArray *)DPGet(window, &DPRecentKey) containsObject:tabID]; }
+static BOOL DPRecentIs(NSWindow *window, DPFakeTab *previous, DPFakeTab *latest) {
+    return [(NSArray *)DPGet(window, &DPRecentKey) isEqual:@[ previous.tabId, latest.tabId ]];
+}
 
 // #623: a bar tab that was closed must not stay the tab the next new tab is said to have come from.
 static void DPCheckRepeatedNewTab(Class pageCls, Class stripCls, BOOL hiding, BOOL stripped, BOOL byKey) {
@@ -384,6 +404,181 @@ static void DPCheckRepeatedNewTab(Class pageCls, Class stripCls, BOOL hiding, BO
     [page removeFromSuperview];
     [row removeFromSuperview];
     DPSet(window, &DPBlankKey, nil);
+}
+
+typedef NS_ENUM(NSInteger, DPMountNotes) { DPMountsQuiet, DPMountsWhileLoading, DPMountsOnFocus };
+
+// #628: once a result has loaded in the bar's tab, the next new tab's bar opens over that tab, not over the tab the first bar went back to.
+static void DPCheckNewTabAfterPick(Class pageCls, Class stripCls, BOOL hiding, BOOL stripped, DPMountNotes notes) {
+    gHiding = hiding;
+    NSString *name = [NSString stringWithFormat:@"window-pick-%d%d%ld", hiding, stripped, (long)notes];
+    NSString *mode = [NSString stringWithFormat:@"%@, %@, %@", hiding ? @"Hide New Tab on" : @"Hide New Tab off", stripped ? @"tabs at top" : @"sidebar",
+                      notes == DPMountsQuiet ? @"no mount notes" : notes == DPMountsWhileLoading ? @"mount while the result loads" : @"mount as Dia switches"];
+    _TtC6Window14PlatformWindow *window = [[_TtC6Window14PlatformWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 600, 400)
+                                                                                        styleMask:NSWindowStyleMaskTitled
+                                                                                          backing:NSBackingStoreBuffered defer:NO];
+    window.identifier = name;
+    gWindows = @[ window ];
+    if (stripped) [window.contentView addSubview:[[stripCls alloc] initWithFrame:NSMakeRect(0, 0, 600, 40)]];
+    DPFakeTab *google = DPTab([name stringByAppendingString:@"-google"], @"https://google.com");
+    DPFakeScriptWindow *script = [DPFakeScriptWindow new];
+    script.windowId = name;
+    script.front = DPSpace(@[ DPTab([name stringByAppendingString:@"-other"], @"https://example.org"), google ]);
+    script.appleScriptProfiles = @[ script.front ];
+    script.activeTab = google;
+    gDelegate.appleScriptWindows = @[ script ];
+    DPNoteActiveTab(window, script, NULL);
+    // Switching tabs mounts nothing new on its own, though Dia's mounts name whichever tab it calls active when they happen.
+    void (^focuses)(DPFakeTab *) = ^(DPFakeTab *tab) {
+        if (notes == DPMountsOnFocus) DPNoteActiveTab(window, script, NULL);
+        script.activeTab = tab;
+    };
+    google.onFocus = focuses;
+
+    DPFakeTab *youtube = DPTab([name stringByAppendingString:@"-youtube"], @"");
+    youtube.onFocus = focuses;
+    [script.front.appleScriptTabs addObject:youtube];
+    script.activeTab = youtube;
+    NSView *page = [[pageCls alloc] initWithFrame:window.contentView.bounds];
+    NSView *panel = [[_TtC20AssistantPanelUIBase22AssistantPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 400, 60)];
+    NSTextView *field = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 23)];
+    field.string = @"youtube.com";
+    [panel addSubview:field];
+    [page addSubview:panel];
+    [window.contentView addSubview:page];
+    DPSpin(0.05);
+    DPCommandBarOverlay *first = DPGet(window, &DPOverlayKey);
+    NSString *what = [@"after a result is picked: " stringByAppendingString:mode];
+    CHECK(first && first.openedTab == youtube && first.returnTab == google && script.activeTab == google,
+          [@"⌘T opens the bar over the page, which Dia shows meanwhile: " stringByAppendingString:what].UTF8String);
+    if (!first) return;
+
+    first.picked = YES;
+    field.string = @"";
+    youtube.URL = @"https://youtube.com";
+    if (notes == DPMountsWhileLoading) DPNoteActiveTab(window, script, NULL);
+    DPWatchNewTab(first, nil);
+    CHECK(!first.host && !youtube.closed && !google.closed && script.activeTab == youtube && DPGet(window, &DPOverlayKey) == nil,
+          [@"the picked result's tab is kept and in front: " stringByAppendingString:what].UTF8String);
+    [page removeFromSuperview];
+
+    for (int round = 1; round <= 3; round++) {
+        NSString *again = [NSString stringWithFormat:@"%@, ⌘T %d", what, round];
+        gHandToDiaCalls = 0;
+        CHECK(DPCommandBarKey(DPKey(window, @"t", 17)) == nil && gHandToDiaCalls == 1, [@"⌘T goes on to Dia for a new tab: " stringByAppendingString:again].UTF8String);
+        DPFakeTab *fresh = DPTab([NSString stringWithFormat:@"%@-new%d", name, round], @"");
+        fresh.onFocus = focuses;
+        [script.front.appleScriptTabs addObject:fresh];
+        script.activeTab = fresh;
+        NSView *newPage = [[pageCls alloc] initWithFrame:window.contentView.bounds];
+        [newPage addSubview:[[_TtC20AssistantPanelUIBase22AssistantPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 400, 60)]];
+        [window.contentView addSubview:newPage];
+        DPSpin(0.05);
+        DPCommandBarOverlay *bar = DPGet(window, &DPOverlayKey);
+        CHECK(bar && bar.openedTab == fresh && bar.returnTab == youtube && script.activeTab == youtube && !DPGet(newPage, &DPOwnBarKey),
+              [@"the bar opens over the page the result loaded in, not the page the first bar left: " stringByAppendingString:again].UTF8String);
+        if (!bar) break;
+        DPCommandBarKey(DPKey(window, @"t", 17));
+        CHECK(!bar.host && fresh.closed && !youtube.closed && !google.closed && script.activeTab == youtube,
+              [@"⌘T again closes only the bar's own tab: " stringByAppendingString:again].UTF8String);
+        [script.front.appleScriptTabs removeObject:fresh];
+        [newPage removeFromSuperview];
+    }
+    DPSet(window, &DPBlankKey, nil);
+}
+
+// #628: each way of asking Dia for a new tab notes the tab in front first, unless a new tab's bar has Dia on the tab it came from.
+static void DPCheckFrontTabNoted(Class pageCls, Class stripCls, Class plusCls, Class tabListCls) {
+    gHiding = NO;
+    _TtC6Window14PlatformWindow *window = [[_TtC6Window14PlatformWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 600, 400)
+                                                                                        styleMask:NSWindowStyleMaskTitled
+                                                                                          backing:NSBackingStoreBuffered defer:NO];
+    window.identifier = @"window-front";
+    gWindows = @[ window ];
+    DPFakeTab *site = DPTab(@"front-site", @"https://google.com"), *stale = DPTab(@"front-stale", @"https://example.org");
+    DPFakeScriptWindow *script = [DPFakeScriptWindow new];
+    script.windowId = @"window-front";
+    script.front = DPSpace(@[ stale, site ]);
+    script.appleScriptProfiles = @[ script.front ];
+    script.activeTab = site;
+    gDelegate.appleScriptWindows = @[ script ];
+    void (^goStale)(void) = ^{ DPSet(window, &DPRecentKey, @[ site.tabId, stale.tabId ]); };
+
+    goStale();
+    DPCommandBarKey(DPKey(window, @"t", 17));
+    CHECK(DPRecentIs(window, stale, site), "⌘T notes the tab in front before Dia makes a new one");
+    goStale();
+    CHECK(!DPClickedNewTab(window) && DPRecentIs(window, stale, site), "the New Tab button notes the tab in front");
+    NSView *strip = [[stripCls alloc] initWithFrame:NSMakeRect(0, 0, 600, 40)], *plus = [[plusCls alloc] initWithFrame:NSMakeRect(0, 0, 28, 28)];
+    [strip addSubview:plus];
+    [window.contentView addSubview:strip];
+    goStale();
+    [plus mouseDown:DPKey(window, @"", 0)];
+    CHECK(DPRecentIs(window, stale, site), "the tab strip + button notes the tab in front even with Hide New Tab off");
+    [strip removeFromSuperview];
+    DPFakeTabListView *tabList = [[tabListCls alloc] initWithFrame:NSMakeRect(0, 0, 200, 300)];
+    [window.contentView addSubview:tabList];
+    goStale();
+    [tabList handleBackgroundDoubleClick:nil];
+    CHECK(DPRecentIs(window, stale, site), "double-clicking the sidebar background notes the tab in front even with Hide New Tab off");
+    [tabList removeFromSuperview];
+    goStale();
+    gKeyWindow = window;
+    NSMenuItem *newTabItem = [[NSMenuItem alloc] initWithTitle:@"New Tab" action:nil keyEquivalent:@""];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSMenuWillSendActionNotification object:nil userInfo:@{ @"MenuItem" : newTabItem }];
+    CHECK(DPRecentIs(window, stale, site), "File > New Tab notes the tab in front");
+    goStale();
+    NSMenuItem *other = [[NSMenuItem alloc] initWithTitle:@"New Group" action:nil keyEquivalent:@""];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSMenuWillSendActionNotification object:nil userInfo:@{ @"MenuItem" : other }];
+    CHECK(DPRecentIs(window, site, stale), "other menu actions leave the recent tabs alone");
+    DPSet(window, &DPNewGroupAtKey, nil);
+    gKeyWindow = nil;
+
+    // A new tab's bar leaves the tab it came from in front, so the tab in front says nothing new.
+    DPFakeTab *bar = DPTab(@"front-bar", @"");
+    [script.front.appleScriptTabs addObject:bar];
+    DPCommandBarOverlay *overlay = DPBarFor(window, bar, site);
+    DPSet(window, &DPRecentKey, @[ site.tabId, bar.tabId ]);
+    DPNoteFrontTab(window);
+    CHECK(DPRecentIs(window, site, bar), "a new tab's bar open leaves the recent tabs alone");
+    DPDismiss(overlay, NO);
+    DPNoteFrontTab(window);
+    CHECK(DPRecentIs(window, bar, site), "and once it is closed the tab in front is noted again");
+    [script.front.appleScriptTabs removeObject:bar];
+    DPNoteFrontTab(nil);
+
+    // Dia's AppDelegate builds a fresh DiaAppleScriptWindow snapshot per read; noting the front tab before Dia mounts
+    // the new tab page inside the same event must not leave the pre-new-tab snapshot cached when the page mounts.
+    id savedDelegate = NSApp.delegate;
+    __block DPFakeTab *liveActive = site;
+    NSMutableArray<DPFakeTab *> *liveTabs = @[ stale, site ].mutableCopy;
+    DPSnapshotAppDelegate *snapDelegate = [DPSnapshotAppDelegate new];
+    snapDelegate.snapshot = ^NSArray * {
+        DPFakeScriptWindow *snap = [DPFakeScriptWindow new];
+        snap.windowId = @"window-front";
+        snap.front = DPSpace(liveTabs);
+        snap.appleScriptProfiles = @[ snap.front ];
+        snap.activeTab = liveActive;
+        return @[ snap ];
+    };
+    NSApp.delegate = snapDelegate;
+    DPClearScriptWindowCache();
+    goStale();
+    DPCommandBarKey(DPKey(window, @"t", 17));
+    DPFakeTab *sameTurn = DPTab(@"front-same-turn", @"");
+    [liveTabs addObject:sameTurn];
+    liveActive = sameTurn;
+    NSView *sameTurnPage = [[pageCls alloc] initWithFrame:window.contentView.bounds];
+    [sameTurnPage addSubview:[[_TtC20AssistantPanelUIBase22AssistantPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 400, 60)]];
+    [window.contentView addSubview:sameTurnPage];
+    DPSpin(0.05);
+    DPCommandBarOverlay *lifted = DPGet(window, &DPOverlayKey);
+    CHECK(lifted && [DPTabID(lifted.openedTab) isEqual:sameTurn.tabId] && [DPTabID(lifted.returnTab) isEqual:site.tabId] && !DPGet(sameTurnPage, &DPOwnBarKey),
+          "noting the front tab does not cache a pre-new-tab script window snapshot across a same-event new tab mount");
+    if (lifted) DPDismiss(lifted, NO);
+    [sameTurnPage removeFromSuperview];
+    NSApp.delegate = savedDelegate;
+    DPClearScriptWindowCache();
 }
 
 // #622: ⌘L's bar opens where it stays, before any ⌘T has measured a bar for the window.
@@ -491,10 +686,12 @@ int main(void) {
         objc_registerClassPair(ntpCls);
         Class paneCls = objc_allocateClassPair(NSView.class, DPDiaContentPane, 0);
         objc_registerClassPair(paneCls);
-        Class tabListCls = objc_allocateClassPair(NSView.class, DPDiaTabList, 0);
+        Class tabListCls = objc_allocateClassPair(DPFakeTabListView.class, DPDiaTabList, 0);
         objc_registerClassPair(tabListCls);
         Class stripCls = objc_allocateClassPair(NSView.class, DPDiaTabStripTabs, 0);
         objc_registerClassPair(stripCls);
+        Class plusCls = objc_allocateClassPair(NSView.class, DPDiaTabSurfaceButton, 0);
+        objc_registerClassPair(plusCls);
 
         NSMenu *mainMenu = [[DPCountingMenu alloc] initWithTitle:@"Main"];
         NSMenuItem *fileRoot = [[NSMenuItem alloc] initWithTitle:@"File" action:nil keyEquivalent:@""];
@@ -912,6 +1109,11 @@ int main(void) {
         DPCheckRepeatedNewTab(ntpCls, stripCls, NO, YES, NO);
         DPCheckRepeatedNewTab(ntpCls, stripCls, YES, NO, NO);
         DPCheckRepeatedNewTab(ntpCls, stripCls, YES, YES, YES);
+        for (NSNumber *hiding in @[ @NO, @YES ])
+            for (NSNumber *stripped in @[ @NO, @YES ])
+                for (NSNumber *notes in @[ @(DPMountsQuiet), @(DPMountsWhileLoading), @(DPMountsOnFocus) ])
+                    DPCheckNewTabAfterPick(ntpCls, stripCls, hiding.boolValue, stripped.boolValue, (DPMountNotes)notes.integerValue);
+        DPCheckFrontTabNoted(ntpCls, stripCls, plusCls, tabListCls);
         gHiding = YES;
 
         _TtC6Window14PlatformWindow *gone = [[_TtC6Window14PlatformWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 600, 400)

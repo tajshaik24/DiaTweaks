@@ -110,6 +110,8 @@ void DPShowShade(DPCommandBarOverlay *overlay) {}
 id DPWatchKeys(DPCommandBarOverlay *overlay) { return nil; }
 void DPWatch(DPCommandBarOverlay *overlay) {}
 void DPCancelCommandBar(DPCommandBarOverlay *overlay) {}
+static NSMutableArray<NSWindow *> *gNotedFront;
+void DPNoteFrontTab(NSWindow *window) { [gNotedFront addObject:window]; }
 void DPCloseBarTab(NSWindow *window, id tab) { [gClosedBarTabs addObject:DPTabID(tab) ?: @""]; DPCloseTab(tab); }
 void DPShowHiddenBars(void) {}
 BOOL DPHasStrip(NSWindow *window) { return NO; }
@@ -344,8 +346,10 @@ int main(void) {
         gSendActionResult = NO;
         DPWanted = YES;
         [DPSpareAttempts removeAllObjects];
+        gNotedFront = [NSMutableArray array];
         DPMakeSpare();
         CHECK(gSendActionCalls == 1 && DPWanted && !DPMakingSpareIn(winA), "failed sendAction re-arms DPWanted and drops the attempt");
+        CHECK(gNotedFront.count == 1 && gNotedFront.firstObject == winA, "a spare's new tab comes from the tab in front, which is noted before Dia makes it (#628)");
 
         gSendActionResult = YES;
         DPMakeSpare();

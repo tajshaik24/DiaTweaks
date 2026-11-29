@@ -2,6 +2,9 @@
 
 extern DPPatch DPPeek, DPPeekPinnedLinks;
 
+// Extra layer around a card so its shadow isn't cut off while the card is warped.
+static const CGFloat DPPeekShadowRoom = 48;
+
 typedef NS_ENUM(NSInteger, DPPeekExit) { DPPeekClose, DPPeekTab, DPPeekSplit };
 typedef NS_ENUM(NSInteger, DPPeekStep) { DPPeekBack, DPPeekForward, DPPeekReload };
 
@@ -11,7 +14,30 @@ typedef NS_ENUM(NSInteger, DPPeekStep) { DPPeekBack, DPPeekForward, DPPeekReload
 - (void)detachFromPaneHostView:(NSView *)host;
 @end
 
-@interface DPPeekCard : NSView
+// What AI Side Chat needs from a Peek, so Dia's own Peek can ride the same context routing as DiaTweaks' card.
+@protocol DPPeekChatSession <NSObject>
+@property (nonatomic, strong, readonly) id page;
+@property (nonatomic, weak, readonly) id source;
+@property (nonatomic, readonly) NSWindow *window;
+@property (nonatomic, readonly) BOOL closing;
+@property (nonatomic, readonly) BOOL isHiddenOrHasHiddenAncestor;
+@property (nonatomic, strong) id chatBridge;
+@end
+
+// What the 👀 badge on the origin tab needs from a Peek.
+@protocol DPPeekBadgeOwner <NSObject>
+@property (nonatomic, strong) NSView *tabBadge;
+@property (nonatomic, readonly) NSWindow *window;
+@property (nonatomic, weak, readonly) NSWindow *originWindow;
+@property (nonatomic, weak, readonly) id source;
+@property (nonatomic, readonly) BOOL closing;
+@property (nonatomic, readonly, getter=isHidden) BOOL hidden;
+@optional
+// A parked owner's tab is out of view, so its 👀 is found again by what the tab held, never by which tab is selected.
+@property (nonatomic, readonly) BOOL parked;
+@end
+
+@interface DPPeekCard : NSView <DPPeekChatSession, DPPeekBadgeOwner>
 @property (nonatomic, strong) NSView *dim, *card, *shade, *clip, *host, *controls, *tabBadge, *toolbar, *toolbarZone;
 @property (nonatomic, strong) id<DPPeekPage> page;
 @property (nonatomic, weak) id sourceDelegate, source;
@@ -89,17 +115,40 @@ NSString *DPPeekPinnedLinksProblem(void);
 void DPPeekLayoutHints(NSView *controls, CGFloat availableRight);
 CATransform3D DPPeekScaled(NSView *view, CGFloat scale);
 CASpringAnimation *DPPeekSpring(NSString *keyPath, CFTimeInterval response, CGFloat dampingRatio);
+CASpringAnimation *DPPeekDim(BOOL dimming, CFTimeInterval response);
+extern const CAFrameRateRange DPPeekFrameRate;
 
-void DPPeekShowTabBadge(DPPeekCard *peek, id source);
-void DPPeekHideTabBadge(DPPeekCard *peek);
-void DPPeekRefreshTabBadge(DPPeekCard *peek);
-BOOL DPPeekTabBadgeSelected(DPPeekCard *peek, BOOL *known);
+// One card warped between its resting rect and a link, all in the same coordinate space; area is what the pull is measured against.
+typedef struct {
+    NSRect card, outer, link, area;
+    CFTimeInterval response;
+    CGFloat radius, linkRadius, shadow;
+    BOOL genie, opening, flipped, fadesShadow;
+    BOOL skipMesh, hasAwayFrom;
+    CGFloat awayFrom[3];  // Per row, 0 resting and 1 inside the link, for a warp that picks up another one halfway.
+} DPPeekGenieSpec;
+// Keyframes by the key path they animate: meshTransform (unless skipMesh), cornerRadius, shadowOpacity and, when closing, opacity.
+NSDictionary<NSString *, CAKeyframeAnimation *> *DPPeekGenieAnimations(DPPeekGenieSpec spec);
+CFTimeInterval DPPeekGenieRows(DPPeekGenieSpec spec, CFTimeInterval rows[3]);
+CGFloat DPPeekRemaining(CFTimeInterval t, CFTimeInterval response);
+
+// The content ID in a tab's state, which names the tab across the rebuilds of its row.
+NSString *DPPeekTabContentKey(NSView *tab);
+void DPPeekShowTabBadge(id<DPPeekBadgeOwner> owner, id source);
+// A nil tab means the selected one in the owner's window.
+void DPPeekShowTabBadgeOnTab(id<DPPeekBadgeOwner> owner, NSView *tab);
+void DPPeekHideTabBadge(id<DPPeekBadgeOwner> owner);
+void DPPeekRefreshTabBadge(id<DPPeekBadgeOwner> owner);
+BOOL DPPeekTabBadgeSelected(id<DPPeekBadgeOwner> owner, BOOL *known);
 
 void DPPeekInstallSelection(void);
 void DPPeekSyncTabs(NSWindow *window);
 void DPPeekCloseForSource(id source);
 void DPPeekUpdateSyncTimer(void);
 
+double DPPeekSetting(NSString *key, double fallback);
+NSView *DPPeekSwitchRow(NSString *title, NSString *detail, NSString *key, double fallback, void (*changed)(void));
+NSView *DPPeekSliderRow(NSString *title, NSString *key, double fallback, double min, double max, double scale, NSString *unit, void (*changed)(void));
 double DPPeekDarkness(void);
 double DPPeekResponse(void);
 BOOL DPPeekGenie(void);
@@ -113,11 +162,18 @@ void DPPeekInstallChat(void);
 void DPPeekInstallChatContext(void);
 void DPPeekEnableChatContext(void);
 NSString *DPPeekChatContextProblem(void);
-void DPPeekChatAttach(DPPeekCard *peek);
-void DPPeekChatDetach(DPPeekCard *peek);
-void DPPeekChatDetachQuiet(DPPeekCard *peek);
+BOOL DPPeekChatEnabled(void);
+void DPPeekChatAttach(id<DPPeekChatSession> session);
+void DPPeekChatDetach(id<DPPeekChatSession> session);
+void DPPeekChatDetachQuiet(id<DPPeekChatSession> session);
 void DPPeekChatDetachBridge(id bridge);
-void DPPeekChatVisibilityDidChange(DPPeekCard *peek);
+void DPPeekChatVisibilityDidChange(id<DPPeekChatSession> session);
+// One native provider at a time, the last registered, and a NULL isEnabled unregisters it; a session only counts while it isn't closing or hidden.
+typedef id<DPPeekChatSession> (*DPPeekChatWindowLookup)(NSWindow *window);
+typedef id<DPPeekChatSession> (*DPPeekChatSourceLookup)(id webContents);
+void DPPeekRegisterChatProvider(BOOL (*isEnabled)(void), DPPeekChatWindowLookup inWindow, DPPeekChatSourceLookup forSource);
+void DPPeekChatSyncWindow(NSWindow *window);
+void DPPeekChatSyncAll(void);
 NSView *DPPeekChatHolder(NSWindow *window, NSView *pane);
 NSArray *DPPeekWatchPaneAncestors(DPPeekCard *peek, NSView *pane, NSView *holder);
 void DPPeekUnwatchPane(id observer);
@@ -127,6 +183,20 @@ BOOL DPPeekResponderInChat(id responder);
 BOOL DPPeekChatShortcut(DPPeekCard *peek, NSEvent *event, NSEventModifierFlags mods);
 
 void DPPeekInstallPages(void);
+// Every web contents Dia has shown us, weakly held; native Peek tweaks use it to map views back to pages.
+void DPPeekTrackPage(id page);
+NSArray *DPPeekKnownWebContents(void);
+id DPPeekWebContentsUnder(NSView *container);
+id DPPeekSourceWebContentsIn(NSWindow *window, NSView *excludingSubtree);
+// Shift-hover preloading also runs for native tweaks: isEnabled gates it and hasOpenNativePeek stops a warm page while one is up.
+void DPPeekRegisterNativePreload(BOOL (*isEnabled)(void), BOOL (*hasOpenNativePeek)(NSWindow *window));
+BOOL DPPeekNativePreloadOn(void);
+void DPPeekSyncHoverMonitor(void);
+// The warmed page for window if it was loading url, detached from its warm host and counted as a tab page again; any other warm page is discarded.
+// A page warmed for another source (another tab, possibly another profile) never matches, so a nil source is the only wildcard.
+id DPPeekTakeWarmForSource(NSWindow *window, id source, NSURL *url);
+id DPPeekTakeWarmForURL(NSWindow *window, NSURL *url);
+void DPPeekDiscardPage(id page, NSView *host);
 void DPPeekPrepareHandoff(DPPeekCard *peek, void (^complete)(void));
 void DPPeekCompleteHandoff(DPPeekCard *peek, NSView *destination);
 void DPPeekHandoffSelectionChanged(NSWindow *window, NSString *active);

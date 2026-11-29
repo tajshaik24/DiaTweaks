@@ -4,7 +4,11 @@ static BOOL DPTabSelected(NSView *tab) { return DPStateSelected(DPTabState(tab))
 
 static NSView *DPPeekOriginTab(NSWindow *window, id source) { return DPTabShowing(window, DPPageID(source), NO); }
 
-static NSString *DPPeekTabContentKey(NSView *tab) {
+static BOOL DPPeekOwnerParked(id<DPPeekBadgeOwner> owner) {
+    return [owner respondsToSelector:@selector(parked)] && owner.parked;
+}
+
+NSString *DPPeekTabContentKey(NSView *tab) {
     NSString *state = [DPTabState(tab) description];
     NSRange mark = [state rangeOfString:@"contentIDs: ["];
     if (mark.location == NSNotFound || state.length < NSMaxRange(mark) + 36) return nil;
@@ -23,7 +27,7 @@ static BOOL DPTabIsTop(NSView *tab) {
 }
 
 @interface DPPeekTabBadge : NSView
-@property (nonatomic, weak) DPPeekCard *peek;
+@property (nonatomic, weak) id<DPPeekBadgeOwner> owner;
 @property (nonatomic, strong) NSTextField *eyes;
 @property (nonatomic, copy) NSString *contentKey;
 @property (nonatomic) BOOL pinned;
@@ -79,43 +83,67 @@ static void DPPeekPlaceBadge(DPPeekTabBadge *badge, NSView *tab) {
     if (badge.superview != tab) [tab addSubview:badge];
 }
 
-void DPPeekShowTabBadge(DPPeekCard *peek, id source) {
+static DPPeekTabBadge *DPPeekMakeBadge(id<DPPeekBadgeOwner> owner) {
     DPPeekTabBadge *badge = [DPPeekTabBadge new];
-    badge.peek = peek;
+    badge.owner = owner;
     NSTextField *eyes = [NSTextField labelWithString:@"👀"];
     eyes.alignment = NSTextAlignmentCenter;
     eyes.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     badge.eyes = eyes;
     [badge addSubview:eyes];
-    peek.tabBadge = badge;
-    NSView *tab = DPPeekOriginTab(peek.window ?: peek.originWindow, source);
-    if (tab) {
-        badge.contentKey = DPPeekTabContentKey(tab);
-        DPPeekPlaceBadge(badge, tab);
-    }
+    owner.tabBadge = badge;
+    return badge;
 }
 
-void DPPeekRefreshTabBadge(DPPeekCard *peek) {
+static void DPPeekPlaceNewBadge(DPPeekTabBadge *badge, NSView *tab) {
+    if (!tab) return;
+    badge.contentKey = DPPeekTabContentKey(tab);
+    DPPeekPlaceBadge(badge, tab);
+}
+
+void DPPeekShowTabBadge(id<DPPeekBadgeOwner> owner, id source) {
+    DPPeekTabBadge *badge = DPPeekMakeBadge(owner);
+    DPPeekPlaceNewBadge(badge, DPPeekOriginTab(owner.window ?: owner.originWindow, source));
+}
+
+void DPPeekShowTabBadgeOnTab(id<DPPeekBadgeOwner> owner, NSView *tab) {
+    DPPeekTabBadge *badge = DPPeekMakeBadge(owner);
+    NSWindow *window = owner.window ?: owner.originWindow;
+    if (!tab && window) tab = DPFindTabIn(window, ^BOOL(NSView *candidate) { return DPTabSelected(candidate); });
+    DPPeekPlaceNewBadge(badge, tab);
+}
+
+// Dia can rebuild or move a row while the pointer is on it, and then mouseExited never comes to bring the 👀 back.
+static void DPPeekUnstickBadge(DPPeekTabBadge *badge) {
+    NSView *tab = badge.superview;
+    if (!badge.hidden || !tab) return;
+    id hovered = DPSwiftValue(DPTabState(tab), @"isHovered") ?: DPSwiftValue(tab, @"isHovered");
+    if (tab.isHiddenOrHasHiddenAncestor || ([hovered respondsToSelector:@selector(boolValue)] && ![hovered boolValue])) badge.hidden = NO;
+}
+
+void DPPeekRefreshTabBadge(id<DPPeekBadgeOwner> peek) {
     DPPeekTabBadge *badge = (DPPeekTabBadge *)peek.tabBadge;
     if (!badge || peek.closing) return;
     NSWindow *window = peek.window ?: peek.originWindow;
     if (!window) return;
     if (badge.contentKey) {
         NSView *current = badge.superview;
-        if (current.window == window && [[DPTabState(current) description] containsString:badge.contentKey]) return;
+        if (current.window == window && [[DPTabState(current) description] containsString:badge.contentKey]) return DPPeekUnstickBadge(badge);
         NSView *tab = DPPeekTabWithContent(window, badge.contentKey);
         if (tab) DPPeekPlaceBadge(badge, tab);
         else [badge removeFromSuperview];
         return;
     }
-    if (badge.superview.window == window || peek.hidden) return;
+    if (badge.superview.window == window) return DPPeekUnstickBadge(badge);
+    // The selected tab belongs to whatever is in front, which a parked Peek isn't.
+    if (peek.hidden || DPPeekOwnerParked(peek)) return;
     NSView *tab = DPPeekOriginTab(window, peek.source);
     if (!tab) return;
     badge.contentKey = DPPeekTabContentKey(tab);
     DPPeekPlaceBadge(badge, tab);
 }
 
-BOOL DPPeekTabBadgeSelected(DPPeekCard *peek, BOOL *known) {
+BOOL DPPeekTabBadgeSelected(id<DPPeekBadgeOwner> peek, BOOL *known) {
     DPPeekTabBadge *badge = (DPPeekTabBadge *)peek.tabBadge;
     NSWindow *window = peek.window ?: peek.originWindow;
     NSView *tab = nil;
@@ -126,7 +154,7 @@ BOOL DPPeekTabBadgeSelected(DPPeekCard *peek, BOOL *known) {
     return readable && DPTabSelected(tab);
 }
 
-void DPPeekHideTabBadge(DPPeekCard *peek) {
+void DPPeekHideTabBadge(id<DPPeekBadgeOwner> peek) {
     DPPeekTabBadge *badge = (DPPeekTabBadge *)peek.tabBadge;
     [badge clearTracking];
     [badge removeFromSuperview];

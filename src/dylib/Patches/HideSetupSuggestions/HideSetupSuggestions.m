@@ -1,6 +1,11 @@
-#import "StdPatch/Hide.h"
+#import "HideSetupSuggestions.h"
 
-extern DPPatch DPHideSetupSuggestions;
+// AppKit rejects a row height of 0 or less from tableView:heightOfRow: on current macOS, so a collapsed row keeps a sliver
+// far below a pixel, which no one sees and the table still lays out.
+static const CGFloat DPCollapsedRowHeight = 0.001;
+
+// Set while reading a row's real height back through the delegate, which lands in the heightOfRow: hook below again.
+static BOOL gReadingOriginalRowHeight;
 
 static char DPHiddenRowsKey, DPRowCountKey, DPNotingKey, DPHidByUsKey, DPDiaHiddenKey;
 
@@ -27,7 +32,7 @@ static BOOL DPIsSetupSuggestion(NSView *cell) {
     return title.length > 0 && [DPOnboardingTitles() containsObject:title];
 }
 
-// Rows we collapsed, so a row Dia reuses for a real suggestion is never left at zero height.
+// Collapsed rows, so a row Dia reuses for a real suggestion is never left at zero height.
 static NSMutableIndexSet *DPHiddenRows(NSTableView *table) {
     NSMutableIndexSet *rows = DPGet(table, &DPHiddenRowsKey);
     if (rows && [DPGet(table, &DPRowCountKey) integerValue] == table.numberOfRows) return rows;
@@ -42,63 +47,118 @@ static void DPForgetHiddenRows(NSTableView *table) {
     DPSet(table, &DPRowCountKey, nil);
 }
 
+static void DPMarkCommandBarNeedsLayout(NSView *view) {
+    for (NSView *up = view.superview; up; up = up.superview) {
+        if (DPIsKind(up, DPDiaCommandBar)) {
+            up.needsLayout = YES;
+            break;
+        }
+        if (DPIsKind(up, DPDiaAssistantPanel) || DPIsKind(up, DPDiaPopover)) break;
+    }
+}
+
 static void DPNoteRows(NSTableView *table) {
     if ([DPGet(table, &DPNotingKey) boolValue]) return;
     DPSet(table, &DPNotingKey, @YES);
     dispatch_async(dispatch_get_main_queue(), ^{
         DPSet(table, &DPNotingKey, nil);
         NSInteger count = table.numberOfRows;
-        if (count > 0) [table noteHeightOfRowsWithIndexesChanged:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, count)]];
+        if (count > 0) [table noteHeightOfRowsWithIndexesChanged:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, (NSUInteger)count)]];
+        DPMarkCommandBarNeedsLayout(table);
     });
+}
+
+// What Dia has in `row` right now: its suggestion cell, any other view it holds there, or nil while the row has none.
+// Asking the table for a row view (viewAtColumn:row:makeIfNecessary:, rowViewAtRow:makeIfNecessary:) from inside
+// tableView:heightOfRow: throws, even for a row it already has, so this reads the row views the table holds instead.
+static NSView *DPViewInRow(NSTableView *table, NSInteger row) {
+    for (NSView *rowView in table.subviews) {
+        if ([table rowForView:rowView] != row) continue;
+        return DPFindView(rowView, ^BOOL(NSView *view) { return DPIsKind(view, DPDiaSuggestionCell); }) ?: rowView;
+    }
+    return nil;
+}
+
+// Whether `row` is one we collapsed. A row Dia has laid out answers for itself, so one it has since filled with a real
+// suggestion is never left collapsed or unselectable, and one that survives rows being removed above it stays collapsed.
+// A row with no view yet stays as the table was told, until Dia lays something out in it.
+BOOL DPIsCollapsedSetupRow(NSTableView *table, NSInteger row) {
+    if (!DPHideSetupSuggestions.on || !table || row < 0 || row >= table.numberOfRows) return NO;
+    NSMutableIndexSet *rows = DPHiddenRows(table);
+    NSView *cell = DPViewInRow(table, row);
+    if (!cell) return [rows containsIndex:(NSUInteger)row];
+    if ([DPGet(cell, &DPHidByUsKey) boolValue] && DPIsSetupSuggestion(cell)) return YES;
+    if ([rows containsIndex:(NSUInteger)row]) {
+        [rows removeIndex:(NSUInteger)row];
+        DPNoteRows(table);
+    }
+    return NO;
+}
+
+// The height Dia would give a row if we hadn't collapsed it, which the command bar still has to take off the page.
+CGFloat DPUncollapsedSuggestionRowHeight(NSTableView *table, NSInteger row) {
+    if (!table || row < 0 || row >= table.numberOfRows) return 0;
+    id<NSTableViewDelegate> delegate = table.delegate;
+    if (![delegate respondsToSelector:@selector(tableView:heightOfRow:)]) return table.rowHeight;
+    gReadingOriginalRowHeight = YES;
+    @try {
+        return [delegate tableView:table heightOfRow:row];
+    } @finally {
+        gReadingOriginalRowHeight = NO;
+    }
 }
 
 static CGFloat DPSuggestions_heightOfRow(NSView *self, SEL _cmd, NSTableView *table, NSInteger row) {
     CGFloat height = DPCallOriginal(DPSuggestions_heightOfRow, self, table, row);
-    if (!DPHideSetupSuggestions.on) return height;
-    NSMutableIndexSet *rows = DPHiddenRows(table);
-    if (![rows containsIndex:row]) return height;
-    NSView *cell = [table viewAtColumn:0 row:row makeIfNecessary:NO];
-    if (cell && !DPIsSetupSuggestion(cell)) {
-        [rows removeIndex:row];
-        return height;
-    }
-    return 0;
+    if (!DPHideSetupSuggestions.on || gReadingOriginalRowHeight || !DPIsCollapsedSetupRow(table, row)) return height;
+    return DPCollapsedRowHeight;
 }
 
 static BOOL DPSuggestions_shouldSelectRow(NSView *self, SEL _cmd, NSTableView *table, NSInteger row) {
-    if (DPHideSetupSuggestions.on && [DPHiddenRows(table) containsIndex:row]) return NO;
+    if (DPHideSetupSuggestions.on && DPIsCollapsedSetupRow(table, row)) return NO;
     return DPCallOriginal(DPSuggestions_shouldSelectRow, self, table, row);
+}
+
+static NSTableView *DPTableOf(NSView *cell) {
+    for (NSView *up = cell.superview; up; up = up.superview)
+        if ([up isKindOfClass:NSTableView.class]) return (NSTableView *)up;
+    return nil;
+}
+
+static void DPRestoreHidden(NSView *cell) {
+    if (![DPGet(cell, &DPHidByUsKey) boolValue]) return;
+    BOOL diaHidden = [DPGet(cell, &DPDiaHiddenKey) boolValue];
+    DPSet(cell, &DPHidByUsKey, nil);
+    DPSet(cell, &DPDiaHiddenKey, nil);
+    cell.hidden = diaHidden;
 }
 
 static void DPSuggestionCell_layout(NSView *self, SEL _cmd) {
     DPCallOriginal(DPSuggestionCell_layout, self);
     BOOL hide = DPHideSetupSuggestions.on && DPIsSetupSuggestion(self);
-    BOOL ours = [DPGet(self, &DPHidByUsKey) boolValue];
     if (hide) {
-        if (!ours) {
+        if (![DPGet(self, &DPHidByUsKey) boolValue]) {
             DPSet(self, &DPDiaHiddenKey, @(self.hidden));
             DPSet(self, &DPHidByUsKey, @YES);
         }
         if (!self.hidden) self.hidden = YES;
-    } else if (ours) {
-        BOOL diaHidden = [DPGet(self, &DPDiaHiddenKey) boolValue];
-        DPSet(self, &DPHidByUsKey, nil);
-        DPSet(self, &DPDiaHiddenKey, nil);
-        self.hidden = diaHidden;
-    }
+    } else DPRestoreHidden(self);
     if (!hide && !DPHideSetupSuggestions.on) return;
-    NSTableView *table = nil;
-    for (NSView *up = self.superview; up && !table; up = up.superview)
-        if ([up isKindOfClass:NSTableView.class]) table = (NSTableView *)up;
-    if (!table) return;
-    if (!hide && !DPGet(table, &DPHiddenRowsKey)) return;
+    NSTableView *table = DPTableOf(self);
+    if (!table || (!hide && !DPGet(table, &DPHiddenRowsKey))) return;
     NSInteger row = [table rowForView:self];
     if (row < 0) return;
     NSMutableIndexSet *rows = DPHiddenRows(table);
-    if (hide == [rows containsIndex:row]) return;
-    if (hide) [rows addIndex:row];
-    else [rows removeIndex:row];
+    if (hide == [rows containsIndex:(NSUInteger)row]) return;
+    if (hide) [rows addIndex:(NSUInteger)row];
+    else [rows removeIndex:(NSUInteger)row];
     DPNoteRows(table);
+}
+
+// The row stays collapsed in our bookkeeping: AppKit reuses a cell that scrolled out of view, and that row is still one.
+static void DPSuggestionCell_prepareForReuse(NSView *self, SEL _cmd) {
+    DPRestoreHidden(self);
+    DPCallOriginal(DPSuggestionCell_prepareForReuse, self);
 }
 
 static void DPSuggestionsTable_reloadData(NSTableView *self, SEL _cmd) {
@@ -115,6 +175,7 @@ static void DPInstallHideSetupSuggestions(void) {
     DPHook(DPDiaCommandBarSuggestions, @selector(tableView:heightOfRow:), (IMP)DPSuggestions_heightOfRow);
     DPHook(DPDiaCommandBarSuggestions, @selector(tableView:shouldSelectRow:), (IMP)DPSuggestions_shouldSelectRow);
     DPHook(DPDiaSuggestionCell, @selector(layout), (IMP)DPSuggestionCell_layout);
+    DPHook(DPDiaSuggestionCell, @selector(prepareForReuse), (IMP)DPSuggestionCell_prepareForReuse);
     if (objc_getClass(DPDiaSuggestionsTable)) {
         DPHook(DPDiaSuggestionsTable, @selector(reloadData), (IMP)DPSuggestionsTable_reloadData);
         DPHook(DPDiaSuggestionsTable, @selector(reloadDataForRowIndexes:columnIndexes:), (IMP)DPSuggestionsTable_reloadRows);
@@ -126,8 +187,15 @@ static void DPApplyHideSetupSuggestions(DPPatch *patch) {
         NSTableView *table = (NSTableView *)DPFindView(view, ^BOOL(NSView *sub) { return [sub isKindOfClass:NSTableView.class]; });
         if (!table) continue;
         DPForgetHiddenRows(table);
-        if (table.numberOfRows > 0) [table noteHeightOfRowsWithIndexesChanged:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, table.numberOfRows)]];
+        DPFindView(table, ^BOOL(NSView *sub) {
+            if (!DPIsKind(sub, DPDiaSuggestionCell)) return NO;
+            if (!patch->on) DPRestoreHidden(sub);
+            else sub.needsLayout = YES;
+            return NO;
+        });
+        if (table.numberOfRows > 0) [table noteHeightOfRowsWithIndexesChanged:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, (NSUInteger)table.numberOfRows)]];
         [table reloadData];
+        DPMarkCommandBarNeedsLayout(view);
     }
 }
 

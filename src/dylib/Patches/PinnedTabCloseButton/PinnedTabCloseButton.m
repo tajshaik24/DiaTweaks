@@ -51,7 +51,7 @@ static void DPApplyPinnedTabCloseButton(DPPatch *patch) {
     NSMutableSet *unpinned = [NSMutableSet set];
     for (NSView *content in DPAllWindowViews(DPDiaTabContentView)) {
         __attribute__((objc_precise_lifetime)) id attributes = DPAttributes(content);
-        BOOL *pinned = DPIvar(attributes, "isInFavoritesOrPinnedContainer");
+        BOOL *pinned = DPPinnedIvar(attributes);
         id controller = pinned && !*pinned ? DPViewModelDelegate(DPEnclosingTab(content)) : nil;
         if (controller) [unpinned addObject:controller];
     }

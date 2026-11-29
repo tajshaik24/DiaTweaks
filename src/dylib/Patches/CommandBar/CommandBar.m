@@ -91,6 +91,11 @@ static void DPForgetClosedTabs(NSWindow *window, id scriptWindow, NSString *acti
     [DPKeptTabs(window) intersectSet:live];
 }
 
+static void DPNoteRecent(NSWindow *window, NSString *active) {
+    NSArray *recent = DPGet(window, &DPRecentKey);
+    if (active && ![recent.lastObject isEqual:active]) DPSet(window, &DPRecentKey, recent.count ? @[ recent.lastObject, active ] : @[ active ]);
+}
+
 static NSString *DPNoteActiveTab(NSWindow *window, id scriptWindow, BOOL *seen) {
     id activeTab = DPValueForKey(scriptWindow, @"activeTab");
     NSString *active = DPTabID(activeTab);
@@ -101,10 +106,18 @@ static NSString *DPNoteActiveTab(NSWindow *window, id scriptWindow, BOOL *seen) 
     }
     if (seen) *seen = active && [seenTabs containsObject:active];
     if (active && (seen || DPHasURL(activeTab))) [seenTabs addObject:active];
-    NSArray *recent = DPGet(window, &DPRecentKey);
-    if (active && ![recent.lastObject isEqual:active]) DPSet(window, &DPRecentKey, recent.count ? @[ recent.lastObject, active ] : @[ active ]);
+    DPNoteRecent(window, active);
     DPForgetClosedTabs(window, scriptWindow, active);
     return active;
+}
+
+// A mount names whichever tab Dia calls active as it happens, which can be the one just left, and switching tabs mounts nothing to put that right.
+// Dia mounts its new tab page inside the same event, so clear the script window read here before it looks again.
+void DPNoteFrontTab(NSWindow *window) {
+    DPCommandBarOverlay *overlay = DPGet(window, &DPOverlayKey);
+    if (overlay.openedTab) return;
+    DPNoteRecent(window, DPActiveTabID(window));
+    DPClearScriptWindowCache();
 }
 
 static NSString *DPPreviousTabID(NSWindow *window) {
@@ -913,6 +926,7 @@ static BOOL DPClickedNewTab(NSWindow *window) {
     if (!taken) {
         DPSet(window, &DPClosedAtKey, nil);
         DPNotMakingSpare();
+        DPNoteFrontTab(window);
         taken = DPShowSpare(window) || DPOpenOverBlank(window);
     }
     if (taken) DPHoldAutoPip();
@@ -927,11 +941,11 @@ static void DPNewTabButton_mouseDown(NSView *self, SEL _cmd, NSEvent *event) {
 }
 
 static void DPPlusButton_mouseDown(NSView *self, SEL _cmd, NSEvent *event) {
-    if (!DPHiding() || !DPIsKind(self.superview, DPDiaTabStripTabs) || !DPClickedNewTab(self.window)) DPCallOriginal(DPPlusButton_mouseDown, self, event);
+    if (!DPIsKind(self.superview, DPDiaTabStripTabs) || !DPClickedNewTab(self.window)) DPCallOriginal(DPPlusButton_mouseDown, self, event);
 }
 
 static void DPTabList_backgroundDoubleClick(NSView *self, SEL _cmd, id gesture) {
-    if (DPOverPinnedHeader(self, gesture) || !DPHiding() || !DPClickedNewTab(self.window))
+    if (DPOverPinnedHeader(self, gesture) || !DPClickedNewTab(self.window))
         DPCallOriginal(DPTabList_backgroundDoubleClick, self, gesture);
 }
 
@@ -995,6 +1009,7 @@ static NSEvent *DPCommandBarKey(NSEvent *event) {
         return nil;
     }
     if (DPWaitForDia(window, event, newTab)) return nil;
+    if (newTab) DPNoteFrontTab(window);
     if (newTab && DPIsKind(overlay.page, DPDiaPopover) && !DPSpareIn(window)) {
         DPExpectNewTab(window);
         return DPHandToDia(window, event, newTab);
@@ -1099,6 +1114,7 @@ static void DPNewTabPage_viewDidMoveToWindow(NSView *self, SEL _cmd) {
     DPCallOriginal(DPNewTabPage_viewDidMoveToWindow, self);
     NSWindow *window = self.window;
     if (!window || !DPCommandBar.on) return;
+    DPClearScriptWindowCache();
     id scriptWindow = DPScriptWindow(window);
     BOOL seen;
     NSString *active = DPNoteActiveTab(window, scriptWindow, &seen);
@@ -1238,6 +1254,7 @@ static void DPNoteMenuAction(NSNotification *note) {
     NSString *title = [note.userInfo[@"MenuItem"] title];
     NSWindow *window = DPIsKind(NSApp.keyWindow, DPDiaWindow) ? NSApp.keyWindow : NSApp.mainWindow;
     if (!DPCommandBar.on || !window) return;
+    if ([title isEqualToString:@"New Tab"]) DPNoteFrontTab(window);
     BOOL closes = [title hasPrefix:@"Close Tab"] || [title hasPrefix:@"Close Other Tabs"];
     const void *key = closes ? &DPClosedAtKey : [title hasPrefix:@"New Group"] ? &DPNewGroupAtKey : NULL;
     if (key) DPSet(window, key, @(NSProcessInfo.processInfo.systemUptime));

@@ -33,7 +33,7 @@ static id DPDefaults_initWithSuite(NSUserDefaults *self, SEL _cmd, NSString *nam
 }
 
 extern DPPatch DPWindowCorners, DPWindowMaterial, DPTranslucentSidebar, DPPrivateWindowTheme, DPHideTrafficLights;
-extern DPPatch DPCompactCommandBar, DPCompactWithChat, DPTurnOffAI, DPEdgeToEdge;
+extern DPPatch DPCompactCommandBar, DPCompactWithChat, DPTurnOffAI, DPHideSetupSuggestions, DPEdgeToEdge;
 
 static int gRoundCornerControlsCalls, gEdgeRelayoutCalls, gWindowDragCalls;
 static BOOL gIsPrivate, gHiding = YES;
@@ -45,6 +45,7 @@ DPPatch DPEdgeToEdge = { .on = NO, .relayout = DPStubEdgeRelayout };
 DPPatch DPTranslucentSidebar = { .on = NO };
 DPPatch DPCompactWithChat = { .on = NO };
 DPPatch DPTurnOffAI = { .on = NO };
+DPPatch DPHideSetupSuggestions = { .on = NO };
 
 void DPOnLaunch(void (^block)(void)) {}
 NSString *DPChoice(DPPatch *patch) { return gMaterialChoice; }
@@ -208,8 +209,10 @@ static int gSubviewReads;
 @end
 
 @interface _TtC15BoostCommandBar15SuggestionsView : NSView
+@property(nonatomic) CGFloat intrinsicHeight;
 @end
 @implementation _TtC15BoostCommandBar15SuggestionsView
+- (NSSize)intrinsicContentSize { return self.intrinsicHeight >= 0 ? NSMakeSize(NSWidth(self.bounds), self.intrinsicHeight) : [super intrinsicContentSize]; }
 @end
 
 @interface _TtC15BoostCommandBar11ToolbarView : NSView
@@ -285,6 +288,15 @@ static int gMaterialReads;
 static NSArray<NSWindow *> *gFakeWindows;
 static NSArray<NSWindow *> *DPApp_windows(NSApplication *self, SEL _cmd) { return gFakeWindows; }
 static NSArray<NSWindow *> *DPApp_orderedWindows(NSApplication *self, SEL _cmd) { return gFakeWindows; }
+
+// Dia's Swift classes, under the names the patches look them up by.
+static Class DPRegisterClass(const char *name, Class superclass) {
+    Class cls = objc_getClass(name);
+    if (cls) return cls;
+    cls = objc_allocateClassPair(superclass, name, 0);
+    objc_registerClassPair(cls);
+    return cls;
+}
 
 static _TtC6Window14PlatformWindow *DPMakeBrowserWindow(BOOL incognito, BOOL visible) {
     _TtC6Window14PlatformWindow *win = [[_TtC6Window14PlatformWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 800, 600)
@@ -702,6 +714,76 @@ int main(void) {
         DPCompactWithChat.on = NO;
         [panel setFrameSize:NSMakeSize(600, 120)];
         CHECK(NSHeight(panel.frame) == 120 && DPTrim(panel) == 0, "AssistantPanel restores full height and clears trim when off");
+
+        // The New Tab bar as Dia builds it: the suggestions view reports its own trimmed height, and the bar gives up
+        // exactly the rows the command bar hid, so nothing is subtracted twice and no stale frame is read.
+        _TtC15BoostCommandBar8RootView *ntpBar = [[_TtC15BoostCommandBar8RootView alloc] initWithFrame:NSMakeRect(0, 0, 652, 160)];
+        _TtC15BoostCommandBar18InputContainerView *ntpInput = [[_TtC15BoostCommandBar18InputContainerView alloc] initWithFrame:NSMakeRect(0, 19, 652, 23)];
+        _TtC15BoostCommandBar15SuggestionsView *ntpSug = [[_TtC15BoostCommandBar15SuggestionsView alloc] initWithFrame:NSMakeRect(0, 60, 652, 40)];
+        ntpSug.intrinsicHeight = 40;
+        _TtC15BoostCommandBar11ToolbarView *ntpToolbar = [[_TtC15BoostCommandBar11ToolbarView alloc] initWithFrame:NSMakeRect(0, 100, 652, 60)];
+        _TtC15BoostCommandBar13ToolbarButton *ntpLocked = [_TtC15BoostCommandBar13ToolbarButton new];
+        ntpLocked.accessibilityLabel = @"Add files only available when you have chat usage";
+        _TtC15BoostCommandBar13ToolbarButton *ntpGo = [_TtC15BoostCommandBar13ToolbarButton new];
+        ntpGo.frame = NSMakeRect(200, 0, 40, 40);
+        NSStackView *ntpStack = [NSStackView stackViewWithViews:@[ ntpLocked, ntpGo ]];
+        ntpStack.frame = NSMakeRect(0, 0, 652, 60);
+        [ntpToolbar addSubview:ntpStack];
+        [ntpBar addSubview:ntpInput];
+        [ntpBar addSubview:ntpSug];
+        [ntpBar addSubview:ntpToolbar];
+        _TtC20AssistantPanelUIBase22AssistantPanelRootView *ntpPanel = [[_TtC20AssistantPanelUIBase22AssistantPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 652, 160)];
+        NSView *ntpWrap = [[NSView alloc] initWithFrame:ntpPanel.bounds];
+        [ntpWrap addSubview:ntpBar];
+        [ntpPanel addSubview:ntpWrap];
+        Class ntpPageClass = DPRegisterClass(DPDiaNewTabPage, NSView.class);
+        NSView *ntpPage = [[ntpPageClass alloc] initWithFrame:NSMakeRect(0, 0, 1000, 800)];
+        NSView *ntpInner = [[NSView alloc] initWithFrame:ntpPage.bounds];
+        [ntpInner addSubview:ntpPanel];
+        [ntpPage addSubview:ntpInner];
+        [win.contentView addSubview:ntpPage];
+
+        DPCompactCommandBar.on = YES;
+        DPCompactWithChat.on = YES;
+        DPHideSetupSuggestions.on = YES;
+        gHiddenSuggestionsHeight = 40;
+        CHECK(fabs(DPCompactSize(ntpPanel, NSMakeSize(652, 160)).height - 61) < 0.01,
+              "DPCompactSize collapses the empty gap and the hidden setup row on the New Tab bar to 61pt");
+        ntpSug.frame = NSMakeRect(0, 60, 652, 80);
+        ntpSug.intrinsicHeight = 80;
+        CHECK(fabs(DPCompactSize(ntpPanel, NSMakeSize(652, 200)).height - 119) < 0.01,
+              "DPCompactSize keeps the visible suggestion height when 1 setup row is collapsed and 1 real row shows");
+
+        // Dia asks for the new size before the suggestions have shrunk: the old 120pt frame must not be read as hidden rows.
+        DPHideSetupSuggestions.on = NO;
+        gHiddenSuggestionsHeight = 0;
+        ntpSug.frame = NSMakeRect(0, 60, 652, 120);
+        ntpSug.intrinsicHeight = 40;
+        CHECK(fabs(DPCompactSize(ntpPanel, NSMakeSize(652, 160)).height - 119) < 0.01,
+              "DPCompactSize measures the visible rows Dia reports, not the taller frame it has not laid out yet");
+        DPCompactCommandBar.on = NO;
+        DPCompactWithChat.on = NO;
+        ntpSug.frame = NSMakeRect(0, 60, 652, 40);
+        ntpSug.intrinsicHeight = 40;
+
+        // Compact Command Bar off, Hide Setup Suggestions on: the page is trimmed by the setup rows alone, the bar says so,
+        // and turning the tweak off puts the panel and the toolbar back even though the bar itself never changed size.
+        DPHideSetupSuggestions.on = YES;
+        gHiddenSuggestionsHeight = 40;
+        [ntpPanel setFrameSize:NSMakeSize(652, 160)];
+        CHECK(fabs(NSHeight(ntpPanel.frame) - 120) < 0.01, "Hide Setup Suggestions alone trims the New Tab panel to 120pt");
+        ntpToolbar.frame = NSMakeRect(0, 100, 652, 60);
+        [ntpBar layout];
+        CHECK(fabs(NSMinY(ntpToolbar.frame) - 60) < 0.01, "the toolbar sits on the suggestions while the setup rows are hidden");
+        CHECK(DPCompactCommandBar.verify(&DPCompactCommandBar) == nil,
+              "Compact Command Bar verifies while it is off and another tweak trimmed the page");
+        DPHideSetupSuggestions.on = NO;
+        gHiddenSuggestionsHeight = 0;
+        [ntpBar layout];
+        CHECK(fabs(NSHeight(ntpPanel.frame) - 160) < 0.01, "turning Hide Setup Suggestions off restores the New Tab panel to 160pt");
+        CHECK(fabs(NSMinY(ntpToolbar.frame) - 100) < 0.01, "and puts the toolbar back above the suggestions");
+        CHECK(NSWidth(ntpBar.frame) == 652 && NSHeight(ntpBar.frame) == 160,
+              "the command bar itself never changed size, so AppKit had nothing to lay out again");
 
         DPDragWindowFromPage.on = YES;
         [NSCursor.arrowCursor set];
