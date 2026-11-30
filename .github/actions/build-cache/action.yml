@@ -1,7 +1,7 @@
 name: Build cache
 description: >-
   Restore and save compiled objects between runs. clang goes through ccache (scripts/ci-clang), which reuses an
-  object only when its source and every header it includes are unchanged, and cli/target is kept by rust-cache.
+  object only when its source and every header it includes are unchanged, and cli/target is kept by cargo-gc.
 runs:
   using: composite
   steps:
@@ -23,6 +23,9 @@ runs:
         path: ${{ runner.temp }}/ccache
         key: ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: ccache-${{ runner.os }}-${{ runner.arch }}-
-    - uses: Swatinem/rust-cache@v2
+    # Installs cargo gc (scripts/cargo runs Cargo through it) and keeps cli/target between runs; cargo gc
+    # collects what the current Cargo.lock can't use, so the saved directory stays near a clean build's size.
+    - uses: leostera/cargo-gc@378714d7c5a346cc0c4883b19350882ab906c843 # v0.1
       with:
-        workspaces: cli
+        cache-target: true
+        target-dir: cli/target

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs Cargo through cargo gc (https://github.com/leostera/cargo-gc) when it's installed, so cli/target
+# stays near the size of a clean build instead of growing with every commit built. Plain cargo otherwise.
+if cargo gc --version >/dev/null 2>&1; then exec cargo gc "$@"; fi
+exec cargo "$@"

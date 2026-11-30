@@ -97,7 +97,7 @@ fi
 
 log=$(mktemp)
 # make check runs once more before it counts as failed: upstream's combinatorial stability suite sometimes flakes.
-if ! { make && { make check || make check; } && cargo test --quiet --manifest-path cli/Cargo.toml; } >"$log" 2>&1; then
+if ! { make && { make check || make check; } && scripts/cargo test --quiet --manifest-path cli/Cargo.toml; } >"$log" 2>&1; then
     tail -40 "$log"
     fail "The fork doesn't pass its checks after taking $new upstream commits (and anything unreleased since $last)." \
         "Nothing was pushed. The end of the output:

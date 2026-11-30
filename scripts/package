@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 # The two builds share no inputs, so they run side by side; both exit statuses still decide the result.
 make -s -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)" &
 tweaks=$!
-cargo build --release --quiet --manifest-path cli/Cargo.toml &
+scripts/cargo build --release --quiet --manifest-path cli/Cargo.toml &
 rustbuild=$!
 failed=
 wait "$tweaks" || failed=1

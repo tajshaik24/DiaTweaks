@@ -132,7 +132,7 @@ if [ -f cli/Cargo.toml ]; then
         echo "Skipping the diatweaks command: it needs Rust (https://rustup.rs)."
     elif ! rust_ok; then
         echo "Skipping the diatweaks command: $why (needs 1.$rust_min+; run 'rustup update stable' or 'brew upgrade rust')."
-    elif cargo build --release --manifest-path cli/Cargo.toml; then
+    elif scripts/cargo build --release --manifest-path cli/Cargo.toml; then
         cli="${CARGO_TARGET_DIR:-cli/target}/release/diatweaks"
     else
         echo "Skipping the diatweaks command: it didn't build."

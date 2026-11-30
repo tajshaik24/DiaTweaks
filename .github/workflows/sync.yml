@@ -89,7 +89,7 @@ jobs:
             Follow steps 1 to 3 of "The daily sync and its "Upstream sync needs a hand" issue" in CLAUDE.md:
             merge upstream/main if HEAD doesn't contain it yet, resolve every conflict keeping all the fork's own
             changes on top of upstream's new code, and get `make`, `make check` and
-            `cargo test --manifest-path cli/Cargo.toml` passing. Commit the merge as
+            `scripts/cargo test --manifest-path cli/Cargo.toml` passing. Commit the merge as
             "Merge JaceThings/DiaTweaks main into the fork" and any follow-up fix as its own conventional commit.
 
             Don't push, tag, release, open issues, or change anything under .github/: the workflow checks and

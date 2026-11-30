@@ -17,7 +17,7 @@ jobs:
       - uses: ./.github/actions/build-cache
       - run: make
       - run: make check
-      - run: cargo test --manifest-path cli/Cargo.toml
+      - run: scripts/cargo test --manifest-path cli/Cargo.toml
       # The wiki goes live after the code it documents merges, so a missing page warns instead of failing.
       - run: scripts/check-tweak-docs
         continue-on-error: true
