@@ -124,6 +124,17 @@ check-clean-test-prefs:
 check: check-clean-test-prefs
 .PHONY: check-clean-test-prefs
 
+# A merge once committed conflict markers into test.sh, which nothing else here runs, so nothing noticed.
+check-merge-leftovers:
+	@if git grep -nE '^(<<<<<<<|>>>>>>>)( |$$)' -- . ':!build'; then echo "error: conflict markers left from a merge" >&2; exit 1; fi
+	@for f in test.sh install.sh scripts/*; do \
+		head -1 "$$f" | grep -qE '^#!.*/(env )?(ba)?sh' || continue; \
+		bash -n "$$f" || { echo "error: $$f has a shell syntax error" >&2; exit 1; }; \
+	done
+
+check: check-merge-leftovers
+.PHONY: check-merge-leftovers
+
 check-menu-guard: build/menu-guard
 	build/menu-guard
 
