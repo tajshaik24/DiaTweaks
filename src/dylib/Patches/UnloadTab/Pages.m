@@ -240,7 +240,8 @@ static void DPPage_setVisibility(id self, SEL _cmd, NSInteger visibility) {
         [DPUnloadOnHide removeObject:self];
         if (DPUnloadTab.on) {
             __weak id weakSelf = self;
-            dispatch_async(dispatch_get_main_queue(), ^{
+            // Chromium declines a discard requested right after the page is hidden.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                 id page = weakSelf;
                 if (DPUnloadTab.on && page && [DPPages containsObject:page] && !DPPageIsVisible(page) && !DPPageIsDiscarded(page))
                     [page performSelector:@selector(discard)];

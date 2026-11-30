@@ -44,6 +44,13 @@ static void DrainMainQueue(void) {
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
 }
 
+// Pages.m waits before discarding a page it just hid, so run the loop past that wait too.
+static void WaitPastHideUnload(void) {
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:0.4];
+    while (until.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:until];
+    DrainMainQueue();
+}
+
 static int failures;
 static void Check(BOOL ok, NSString *msg) {
     if (ok) return;
@@ -356,6 +363,64 @@ static void Check(BOOL ok, NSString *msg) {
 }
 @end
 
+@interface DPTestGroupController : NSObject
+@property (nonatomic, strong) id tabControllers;
+@end
+@implementation DPTestGroupController
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"tabControllers"] ? self.tabControllers : nil; }
+@end
+
+@interface _TtC5TabUI12TabGroupView : NSView {
+@public
+    id viewModel;
+}
+@property (nonatomic, strong) DPTestGroupController *retainedController;
+@end
+@implementation _TtC5TabUI12TabGroupView
+@end
+
+@interface _TtC5TabUI16TabGroupCellView : _TtC5TabUI12TabGroupView
+@end
+@implementation _TtC5TabUI16TabGroupCellView
+@end
+
+static NSMenu *DPLastPopped;
+static BOOL DPStubPopUp(NSMenu *self, SEL _cmd, NSMenuItem *item, NSPoint location, NSView *view) {
+    DPLastPopped = self;
+    return NO;
+}
+
+static _TtC5TabUI12TabGroupView *MakeGroup(DPTestWindow *win, Class kind, NSArray<NSString *> *tabIDs) {
+    DPTestGroupController *ctrl = [DPTestGroupController new];
+    NSMutableDictionary *tabs = [NSMutableDictionary dictionary];
+    for (NSString *tabID in tabIDs) tabs[tabID] = @"TabAttributesController";
+    ctrl.tabControllers = tabs;
+    DPTestViewModel *vm = [DPTestViewModel new];
+    vm->delegate = ctrl;
+    _TtC5TabUI12TabGroupView *group = [[kind alloc] initWithFrame:NSMakeRect(0, 0, 200, 38)];
+    group->viewModel = vm;
+    group.retainedController = ctrl;
+    [win.contentView addSubview:group];
+    return group;
+}
+
+// Dia builds the group menu in rightMouseDown: and pops it up at once.
+static NSMenu *PopGroupMenu(NSView *group, NSMenu *menu) {
+    if (!menu) {
+        menu = [NSMenu new];
+        for (NSString *title in @[@"Rename…", @"Separate Tabs", @"Move to Bookmark Bar", @"Close"]) [menu addItemWithTitle:title action:nil keyEquivalent:@""];
+    }
+    DPLastPopped = nil;
+    [menu popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:group];
+    return DPLastPopped;
+}
+
+static NSUInteger GroupItems(NSMenu *menu) {
+    NSUInteger n = 0;
+    for (NSMenuItem *item in menu.itemArray) n += [item.title isEqualToString:@"Unload Tabs in Group"];
+    return n;
+}
+
 static DPTestWindow *MakeWindow(NSString *windowId) {
     DPTestWindow *win = [[DPTestWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
                                                         styleMask:NSWindowStyleMaskTitled
@@ -557,6 +622,8 @@ static void TestRegularAndSidebarPinnedTabs(_TtC3ADK18WebContentChromium *chromi
     Check(regItem != nil && regItem.enabled, @"front regular tab offers enabled Unload Tab when other tabs exist");
     Trigger(regItem);
     DrainMainQueue();
+    Check(focusedBefore && regPage.discardCount == 0, @"front tab isn't discarded the moment it's hidden");
+    WaitPastHideUnload();
     Check(focusedBefore, @"front tab focuses another tab before discarding");
     Check(regPage.discardCount == 1, @"front tab discards after visibility leaves visible");
 
@@ -680,7 +747,7 @@ static void TestDockAndTopTabPinnedTabs(_TtC3ADK18WebContentChromium *chromium) 
     NSMenuItem *frontItem = [DPTabContextMenu(frontDock) itemWithTitle:@"Unload Tab"];
     Check(frontItem != nil && frontItem.enabled, @"front dock tile offers enabled Unload Tab even when selectionStyle is nil");
     Trigger(frontItem);
-    DrainMainQueue();
+    WaitPastHideUnload();
     Check(switchedAway && frontPage.discardCount == 1, @"front dock tile switches to before and discards on hide");
 
     [frontPage setVisibility:2];
@@ -960,7 +1027,7 @@ static void TestOffPausedAndVerify(_TtC3ADK18WebContentChromium *chromium) {
         [page1 setVisibility:0];
     };
     Trigger([DPTabContextMenu(tab1) itemWithTitle:@"Unload Tab"]);
-    DrainMainQueue();
+    WaitPastHideUnload();
     Check(page1.discardCount == 0, @"turning tweak off prevents queued unload-on-hide from discarding");
 
     Check([DPTabContextMenu(tab1) itemWithTitle:@"Unload Tab"] == nil, @"off state adds no Unload Tab to TabView");
@@ -1085,7 +1152,7 @@ static void TestNonTabIsolationAndEdgeCases(_TtC3ADK18WebContentChromium *chromi
     stBg.onFocus = stCold.onFocus;
     NSMenuItem *raceItem = [DPTabContextMenu(frontTab) itemWithTitle:@"Unload Tab"];
     Trigger(raceItem);
-    DrainMainQueue();
+    WaitPastHideUnload();
     Check(raceSwitched && frontPage.discardCount == 0, @"switching back to visible before async discard prevents unloading visible tab");
 
     [realBgPage setVisibility:2];
@@ -1124,7 +1191,7 @@ static void TestNonTabIsolationAndEdgeCases(_TtC3ADK18WebContentChromium *chromi
     }
     Check(ephItem != nil && ephItem.enabled, @"front tab with ephemeral AppleScript tabs offers enabled Unload Tab");
     Trigger(ephItem);
-    DrainMainQueue();
+    WaitPastHideUnload();
     Check([focusedEphID isEqualToString:coldTabID] && frontPage.discardCount == 1,
           @"ephemeral AppleScript wrapper still focuses previous tab and discards front tab after autoreleasepool drain");
 
@@ -1172,11 +1239,113 @@ static void TestTabBeforeInHoldingProfile(void) {
     [win close];
 }
 
+static void TestTabGroups(_TtC3ADK18WebContentChromium *chromium) {
+    DPTestWindow *win = MakeWindow(@"WIN-GROUP");
+    NSString *xID = @"F0000000-0000-0000-0000-000000000001", *g1ID = @"F1111111-1111-1111-1111-111111111111";
+    NSString *g2ID = @"F2222222-2222-2222-2222-222222222222", *g3ID = @"F3333333-3333-3333-3333-333333333333";
+    NSString *g1PaneID = @"F1111111-1111-1111-1111-111111111112";
+    DPTestScriptTab *stX = MakeScriptTab(xID, @"https://gx.test/"), *st1 = MakeScriptTab(g1ID, @"https://g1.test/");
+    DPTestScriptTab *st2 = MakeScriptTab(g2ID, @"https://g2.test/"), *st3 = MakeScriptTab(g3ID, @"https://g3.test/");
+    DPTestScriptWindow *sw = [DPTestScriptWindow new];
+    sw.windowId = @"WIN-GROUP";
+    sw.appleScriptTabs = @[st1, st2, st3, stX];
+    sw.activeTab = stX;
+    DPTestAppDelegate *appDel = [DPTestAppDelegate new];
+    appDel.appleScriptWindows = @[sw];
+    NSApp.delegate = appDel;
+
+    // g1 is shown as a tab (found through its pane); g2 and g3 only by address, as in a collapsed group.
+    MakeTabView(win, g1ID, g1PaneID, @"https://g1.test/", NO, NO, @"none", nil);
+    ArcWebContents *xPage = MakePage(win, @"F0000000-0000-0000-0000-000000000002", @"https://gx.test/", 2, nil);
+    ArcWebContents *p1 = MakePage(win, g1PaneID, @"https://g1.test/", 0, nil);
+    ArcWebContents *p2 = MakePage(nil, nil, @"https://g2.test/", 0, nil);
+    ArcWebContents *p3 = MakePage(nil, nil, @"https://g3.test/", 0, nil);
+    for (ArcWebContents *page in @[xPage, p1, p2, p3]) page.onDiscard = ^(ArcWebContents *p) { [chromium webContents:p finalizeDiscardRequest:YES]; };
+    _TtC5TabUI12TabGroupView *group = MakeGroup(win, NSClassFromString(@"_TtC5TabUI12TabGroupView"), @[g1ID, g2ID, g3ID]);
+    _TtC5TabUI12TabGroupView *cell = MakeGroup(win, NSClassFromString(@"_TtC5TabUI16TabGroupCellView"), @[g1ID, g2ID, g3ID]);
+
+    NSMenu *menu = PopGroupMenu(group, nil);
+    NSMenuItem *item = [menu itemWithTitle:@"Unload Tabs in Group"];
+    Check(item != nil && item.enabled, @"tab bar group with loaded tabs offers enabled Unload Tabs in Group");
+    Check([menu indexOfItem:item] == [menu indexOfItemWithTitle:@"Close"] - 1, @"Unload Tabs in Group inserted right before Close");
+    Check(item.image == nil, @"Unload Tabs in Group has no image, like the rest of Dia's group menu");
+    PopGroupMenu(group, menu);
+    Check(GroupItems(menu) == 1, @"reopening the group menu doesn't duplicate Unload Tabs in Group");
+    Check([PopGroupMenu(cell, nil) itemWithTitle:@"Unload Tabs in Group"] != nil, @"sidebar group cell offers Unload Tabs in Group");
+    NSString *onErr = DPUnloadTab.verify(&DPUnloadTab);
+    Check(onErr == nil, [NSString stringWithFormat:@"verify passes with visible groups (%@)", onErr]);
+
+    Trigger([menu itemWithTitle:@"Unload Tabs in Group"]);
+    Check(p1.discardCount == 1 && p2.discardCount == 1 && p3.discardCount == 1, @"Unload Tabs in Group discards every loaded tab in the group");
+    Check(xPage.discardCount == 0 && sw.activeTab == stX, @"Unload Tabs in Group leaves the front tab outside the group alone");
+    PopGroupMenu(group, menu);
+    Check(GroupItems(menu) == 0, @"group with every tab unloaded drops Unload Tabs in Group on reopen");
+
+    for (ArcWebContents *page in @[p1, p2, p3]) {
+        [page setVisibility:2];
+        [page setVisibility:0];
+    }
+    DPUnloadTab.on = NO;
+    Check(GroupItems(PopGroupMenu(group, nil)) == 0, @"off state adds no Unload Tabs in Group");
+    DPUnloadTab.on = YES;
+
+    __block BOOL focusedX = NO;
+    stX.onFocus = ^(DPTestScriptTab *t) {
+        focusedX = YES;
+        sw.activeTab = t;
+        [p3 setVisibility:0];
+    };
+    sw.activeTab = st3;
+    [p3 setVisibility:2];
+    item = [PopGroupMenu(group, nil) itemWithTitle:@"Unload Tabs in Group"];
+    Check(item != nil && item.enabled, @"group holding the front tab offers Unload Tabs in Group");
+    Trigger(item);
+    WaitPastHideUnload();
+    Check(focusedX && sw.activeTab == stX, @"front tab in the group gives way to the tab before it outside the group");
+    Check(p1.discardCount == 2 && p2.discardCount == 2 && p3.discardCount == 2, @"every tab in the group unloads when the front tab can leave");
+
+    for (ArcWebContents *page in @[p1, p2]) {
+        [page setVisibility:2];
+        [page setVisibility:0];
+    }
+    stX.onFocus = nil;
+    DPForgetFrontTab(win);
+    sw.appleScriptTabs = @[stX, st1, st2, st3];
+    sw.activeTab = st3;
+    [p3 setVisibility:2];
+    Check(DPTabBefore(win) == st2, @"the tab before the front tab is in the group");
+    Trigger([PopGroupMenu(group, nil) itemWithTitle:@"Unload Tabs in Group"]);
+    WaitPastHideUnload();
+    Check(sw.activeTab == st3 && p3.discardCount == 2, @"front tab stays loaded when the tab before it is in the group");
+    Check(p1.discardCount == 3 && p2.discardCount == 3, @"the group's other tabs unload around the front tab");
+    item = [PopGroupMenu(group, nil) itemWithTitle:@"Unload Tabs in Group"];
+    Check(item != nil && !item.enabled, @"Unload Tabs in Group is disabled when only the front tab is loaded and can't leave");
+
+    _TtC5TabUI12TabGroupView *emptied = MakeGroup(win, NSClassFromString(@"_TtC5TabUI12TabGroupView"), @[]);
+    NSString *emptyErr = DPUnloadTab.verify(&DPUnloadTab);
+    Check(emptyErr == nil, [NSString stringWithFormat:@"verify passes with a group whose tabs were all closed (%@)", emptyErr]);
+    emptied.retainedController.tabControllers = nil;
+    Check(DPUnloadTab.verify(&DPUnloadTab) != nil, @"verify fails when a group's tabs can't be read");
+    [emptied removeFromSuperview];
+    MakeGroup(win, NSClassFromString(@"_TtC5TabUI12TabGroupView"), @[@"F9999999-9999-9999-9999-999999999999"]);
+    NSString *lostErr = DPUnloadTab.verify(&DPUnloadTab);
+    Check([lostErr isEqualToString:@"can't tell which tabs are in a group"], [NSString stringWithFormat:@"verify fails when a group's tabs can't be found (%@)", lostErr]);
+    DPUnloadTab.on = NO;
+    Check(DPUnloadTab.verify(&DPUnloadTab) == nil, @"verify skips groups when off");
+    DPUnloadTab.on = YES;
+
+    for (ArcWebContents *page in @[xPage, p1, p2, p3]) [chromium webContents:page didCloseWithSessionID:@40];
+    NSApp.delegate = nil;
+    win.mockVisible = NO;
+    [win close];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         Check(DPTestPeekNamesOnly(NO), @"only this Dia's Peek host class is registered");
         DPArmTestWatchdog(120);
+        class_replaceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:), (IMP)DPStubPopUp, "B48@0:8@16{CGPoint=dd}24@40");
         DPUnloadTab.install();
         DPUnloadTab.on = YES;
         _TtC3ADK18WebContentChromium *chromium = [_TtC3ADK18WebContentChromium new];
@@ -1195,6 +1364,8 @@ int main(void) {
         TestNonTabIsolationAndEdgeCases(chromium);
         DPStage("TestTabBeforeInHoldingProfile");
         TestTabBeforeInHoldingProfile();
+        DPStage("TestTabGroups");
+        TestTabGroups(chromium);
 
         if (failures) {
             printf("%d unload-tab test(s) failed\n", failures);

@@ -155,6 +155,85 @@ static NSMenu *DPPinnedTab_menuForEvent(NSView *self, SEL _cmd, NSEvent *event) 
     return menu;
 }
 
+static NSArray<NSString *> *DPGroupTabIDs(NSView *group) {
+    id tabs = DPSwiftValue(DPControllerOf(group), @"tabControllers");
+    if (![tabs isKindOfClass:NSDictionary.class]) return nil;
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    for (id key in tabs) {
+        NSString *tabID = DPUUIDsIn([key description]).firstObject;
+        if (tabID) [ids addObject:tabID];
+    }
+    return ids;
+}
+
+static id DPGroupTabPage(NSWindow *window, NSString *tabID) {
+    for (NSView *tab in DPFindViews(DPDiaTabView)) {
+        NSString *shownID = nil, *contentID = nil;
+        NSURL *url = nil;
+        if (tab.window == window && DPTabViewInfo(tab, &shownID, &contentID, &url) && [shownID isEqualToString:tabID])
+            return DPPageForPane(window, contentID) ?: DPPageByURL(tabID, contentID, url);
+    }
+    return DPPageByURL(tabID, nil, DPScriptTabURL(window, tabID));
+}
+
+static NSUInteger DPUnloadGroupTabs(NSWindow *window, NSArray<NSString *> *tabIDs, BOOL dryRun, NSUInteger *outLoaded) {
+    NSString *front = DPActiveTabID(window);
+    id before = front && [tabIDs containsObject:front] ? DPTabBefore(window) : nil;
+    if ([tabIDs containsObject:DPTabID(before)]) before = nil;
+    NSUInteger loaded = 0, unloadable = 0;
+    id frontPage = nil;
+    for (NSString *tabID in tabIDs) {
+        id page = DPGroupTabPage(window, tabID);
+        if (!page || !DPPageIsTracked(page) || DPPageIsDiscarded(page)) continue;
+        loaded++;
+        if ([tabID isEqualToString:front]) {
+            if (!before) continue;
+            frontPage = page;
+        } else if (DPPageIsVisible(page)) continue;
+        unloadable++;
+        if (!dryRun && page != frontPage) DPUnloadPage(page, nil);
+    }
+    if (!dryRun && frontPage) {
+        DPForgetFrontTab(window);
+        DPUnloadPage(frontPage, before);
+    }
+    if (outLoaded) *outLoaded = loaded;
+    return unloadable;
+}
+
+static void DPAddGroupUnloadItem(NSMenu *menu, NSView *group) {
+    NSInteger index = [menu indexOfItemWithTitle:@"Close"];
+    if (index < 0) return;
+    DPRecordVisiblePanePages();
+    NSWindow *window = group.window;
+    NSArray<NSString *> *tabIDs = DPGroupTabIDs(group);
+    NSUInteger loaded = 0;
+    NSUInteger unloadable = window ? DPUnloadGroupTabs(window, tabIDs, YES, &loaded) : 0;
+    if (!loaded) return;
+    __weak NSWindow *weakWindow = window;
+    NSMenuItem *item = DPMenuItem(@"Unload Tabs in Group", ^{
+        NSWindow *win = weakWindow;
+        if (!DPUnloadTab.on || !win) return;
+        DPRecordVisiblePanePages();
+        DPUnloadGroupTabs(win, tabIDs, NO, NULL);
+    });
+    DPSet(item, &DPUnloadItemKey, @YES);
+    // Dia's group menu throws a layout exception for any item image.
+    item.enabled = unloadable > 0;
+    [menu insertItem:item atIndex:index];
+}
+
+static BOOL DPIsGroupView(NSView *view) { return DPIsKind(view, DPDiaTabGroupView) || DPIsKind(view, DPDiaTabGroupCell); }
+
+// Dia builds a group's menu in rightMouseDown: and pops it up straight away; menuForEvent: never runs.
+static BOOL DPMenu_popUp(NSMenu *self, SEL _cmd, NSMenuItem *item, NSPoint location, NSView *view) {
+    if (DPIsGroupView(view)) {
+        DPRemoveUnloadItems(self);
+        if (DPUnloadTab.on) DPAddGroupUnloadItem(self, view);
+    }
+    return DPCallOriginal(DPMenu_popUp, self, item, location, view);
+}
+
 static NSString *DPVerifyTab(NSView *tab, BOOL on, BOOL dock, NSCountedSet<NSURL *> *urls) {
     NSMenu *menu = DPTabContextMenu(tab);
     if (!menu) return nil;
@@ -186,9 +265,30 @@ static NSString *DPVerifyTab(NSView *tab, BOOL on, BOOL dock, NSCountedSet<NSURL
     return nil;
 }
 
+static NSString *DPVerifyGroup(NSView *group, NSCountedSet<NSURL *> *urls) {
+    NSArray<NSString *> *tabIDs = DPGroupTabIDs(group);
+    // Dia keeps a group whose tabs were all closed.
+    if (tabIDs && !tabIDs.count) return nil;
+    for (NSString *tabID in tabIDs) {
+        NSURL *url = DPScriptTabURL(group.window, tabID);
+        if (url && [urls countForObject:url]) return nil;
+    }
+    return @"can't tell which tabs are in a group";
+}
+
 static NSString *DPVerifyUnloadTab(DPPatch *patch) {
+    if (!DPIsHooked(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:), (IMP)DPMenu_popUp)) return @"group menus don't reach Unload Tabs";
     DPRecordVisiblePanePages();
     NSCountedSet<NSURL *> *urls = DPScriptTabURLCounts();
+    if (patch->on) {
+        const char *groups[2] = {DPDiaTabGroupView, DPDiaTabGroupCell};
+        for (int i = 0; i < 2; i++)
+            for (NSView *group in DPFindViews(groups[i]))
+                if (group.window && !group.isHiddenOrHasHiddenAncestor) {
+                    NSString *err = DPVerifyGroup(group, urls);
+                    if (err) return err;
+                }
+    }
     const char *kinds[2] = {DPDiaTabView, DPDiaPinnedTab};
     for (int i = 0; i < 2; i++)
         for (NSView *tab in DPFindViews(kinds[i]))
@@ -203,6 +303,7 @@ static void DPInstallUnloadTab(void) {
     DPInstallUnloadPages();
     DPHook(DPDiaTabView, @selector(menuForEvent:), (IMP)DPTab_menuForEvent);
     DPHook(DPDiaPinnedTab, @selector(menuForEvent:), (IMP)DPPinnedTab_menuForEvent);
+    DPHook("NSMenu", @selector(popUpMenuPositioningItem:atLocation:inView:), (IMP)DPMenu_popUp);
     DPWatchFrontTabs();
 }
 
@@ -211,10 +312,10 @@ DP_PATCH(DPUnloadTab) {
     .order = 86,
     .section = @"Tabs",
     .title = @"Unload Tabs",
-    .detail = @"Right-click a tab or pinned tab and choose Unload Tab to free its memory. It stays where it is and loads again when you open it. Unloading the tab you’re on takes you back to the one you were on before.",
+    .detail = @"Right-click a tab or pinned tab and choose Unload Tab to free its memory, or right-click a tab group and choose Unload Tabs in Group. Tabs stay where they are and load again when you open them. Unloading the tab you’re on takes you back to the one you were on before.",
     .symbol = @"moon.zzz.fill",
     .tint = @"systemPinkColor",
-    .classes = DPClasses(DPDiaWebContents, DPDiaTabView, DPDiaPinnedTab, DPDiaContentPane),
+    .classes = DPClasses(DPDiaWebContents, DPDiaTabView, DPDiaPinnedTab, DPDiaContentPane, DPDiaTabGroupView, DPDiaTabGroupCell),
     .install = DPInstallUnloadTab,
     .verify = DPVerifyUnloadTab,
 };
