@@ -448,7 +448,8 @@ BOOL DPHasStrip(NSWindow *window) {
 }
 
 void DPMakeBlank(NSView *page, NSString *tab, NSString *closing) {
-    if (!tab || DPInSplit(page)) return;
+    // A bar outlives a page Dia replaced (its page is weak); marking nothing would crash.
+    if (!page || !tab || DPInSplit(page)) return;
     [DPBlanks(page.window) addObject:tab];
     DPSet(page, &DPBlankKey, @YES);
     DPHidePage(page, YES);
@@ -704,6 +705,13 @@ static DPCommandBarOverlay *DPLiftBar(NSView *page, id tabBehind) {
     NSWindow *window = page.window;
     NSView *content = window.contentView, *panel = DPFindView(page, ^BOOL(NSView *view) { return DPIsKind(view, DPDiaAssistantPanel); });
     if (!DPCommandBar.on || !panel || !content || DPGet(page, &DPOverlayKey)) return nil;
+    // One bar per window. At the first launch after a Dia update, Dia can mount two new tab pages before either's
+    // bar arrives, and each page's wait would lift its own: two bars, the stale one crashing when clicked.
+    DPCommandBarOverlay *current = DPGet(window, &DPOverlayKey);
+    if (current.host == window && current.superview) {
+        if (current.page.window == window) return nil;
+        DPDismiss(current, NO);
+    }
     DPCommandBarOverlay *overlay = [[DPCommandBarOverlay alloc] initWithFrame:content.bounds];
     overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     overlay.page = page;

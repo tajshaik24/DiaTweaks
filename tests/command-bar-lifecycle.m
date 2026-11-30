@@ -1263,6 +1263,40 @@ int main(void) {
             }
         gChoice = @"window";
 
+        // At the first launch after a Dia update, Dia can mount two new tab pages in one window before either's bar arrives.
+        // Each page's wait for its bar used to lift its own, stacking two bars; clicking the stale one crashed DiaTweaks.
+        {
+            NSView *firstPage, *firstPanel;
+            DPCommandBarOverlay *first = DPOpenBar(ntpCls, @"twice", NO, &firstPage, &firstPanel);
+            NSWindow *twice = first.host;
+            [first.watch invalidate];
+            DPDismiss(first, NO);
+            [firstPage removeFromSuperview];
+            NSView *pageA = [[ntpCls alloc] initWithFrame:twice.contentView.bounds], *pageB = [[ntpCls alloc] initWithFrame:twice.contentView.bounds];
+            [twice.contentView addSubview:pageA];
+            [twice.contentView addSubview:pageB];
+            [pageA addSubview:[[_TtC20AssistantPanelUIBase22AssistantPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 400, 60)]];
+            [pageB addSubview:[[_TtC20AssistantPanelUIBase22AssistantPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 400, 60)]];
+            DPSpin(0.4);
+            NSUInteger bars = 0;
+            for (NSView *view in twice.contentView.subviews) bars += [view isKindOfClass:DPCommandBarOverlay.class];
+            CHECK(bars == 1, "two new tab pages mounted at once in one window get one bar between them");
+            DPCommandBarOverlay *shown = DPGet(twice, &DPOverlayKey);
+            CHECK(shown.page && shown.panel.superview == shown, "the window's bar is the one showing");
+            for (NSView *view in twice.contentView.subviews.copy)
+                if ([view isKindOfClass:DPCommandBarOverlay.class]) [((DPCommandBarOverlay *)view).watch invalidate];
+            for (NSView *view in twice.contentView.subviews.copy)
+                if ([view isKindOfClass:DPCommandBarOverlay.class]) DPDismiss((DPCommandBarOverlay *)view, NO);
+            [pageA removeFromSuperview];
+            [pageB removeFromSuperview];
+            // Dia frees a page it replaced; cancelling a bar whose page is gone must not crash.
+            DPFakeScriptWindow *script = ((NSArray *)gDelegate.appleScriptWindows).firstObject;
+            shown = DPBarFor(twice, script.activeTab, nil);
+            CHECK(!shown.page, "the bar's page is gone");
+            DPCancelCommandBar(shown);
+            CHECK(!shown.host && !DPGet(twice, &DPOverlayKey), "cancelling a bar whose page is gone closes it");
+        }
+
         // #619: each window keeps its own bar height, so one window's new tab bar never places another window's Cmd+L popover.
         DPCommandBarOverlay *newTabBarA = [[DPCommandBarOverlay alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
         newTabBarA.host = browser;
