@@ -1,0 +1,47 @@
+#!/bin/bash
+# CI only: stands in for `clang` on PATH so builds go through ccache. The Makefile compiles and links most test
+# programs in one call, which ccache never caches, so such a call is split here: each source compiles to an object
+# through ccache, then the objects link with the same flags. Every other call goes to ccache unchanged.
+# ccache hashes each source and everything it includes, so an object is only reused for identical input.
+set -eu
+real=${CI_CLANG_REAL:?set CI_CLANG_REAL to the real clang}
+# The real clang, unlike the /usr/bin/clang shim, doesn't find the SDK on its own.
+export SDKROOT=${SDKROOT:-$(xcrun --show-sdk-path)}
+
+is_source() { case $1 in -*) return 1 ;; *.m | *.mm | *.c | *.cc | *.cpp) return 0 ;; *) return 1 ;; esac; }
+
+split=no
+for arg in "$@"; do
+    case $arg in
+        -c | -E | -S | -M | -MM | -fsyntax-only | -) exec ccache "$real" "$@" ;;
+    esac
+    if is_source "$arg"; then split=yes; fi
+done
+[ "$split" = yes ] || exec ccache "$real" "$@"
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/ci-clang.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+# Compile flags: everything but the output and the sources. Link-only flags (-framework, -Wl,..., -dynamiclib)
+# do nothing while compiling, beyond a warning that is silenced.
+flags=()
+skip=no
+for arg in "$@"; do
+    if [ "$skip" = yes ]; then skip=no; continue; fi
+    if [ "$arg" = -o ]; then skip=yes; continue; fi
+    is_source "$arg" || flags+=("$arg")
+done
+
+# The link gets the same arguments, with each source replaced by its cached object.
+link=()
+n=0
+for arg in "$@"; do
+    if is_source "$arg"; then
+        n=$((n + 1))
+        ccache "$real" "${flags[@]}" -Wno-unused-command-line-argument -c "$arg" -o "$tmp/$n.o"
+        link+=("$tmp/$n.o")
+    else
+        link+=("$arg")
+    fi
+done
+"$real" "${link[@]}"
