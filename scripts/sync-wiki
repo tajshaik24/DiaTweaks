@@ -1,0 +1,88 @@
+#!/bin/sh
+# Merges JaceThings/DiaTweaks' wiki into the fork's (tajshaik24/DiaTweaks.wiki), which keeps the original's pages plus
+# the fork's own: uBlock-Origin, Hide-Pinned-Tabs, Hide-Profile-Name and Differences-from-the-Original, their icons,
+# and the Horizontal Tabs and Privacy sections on Home and in the sidebar. Run daily by .github/workflows/sync.yml.
+# When Home.md or _Sidebar.md conflict (the original adding a tweak next to a fork section does that), it takes the
+# original's file and adds the fork's sections back. Any other conflict stops it, and nothing is pushed.
+# --dry-run merges but pushes nothing. Pushing needs GH_TOKEN (or gh signed in) with write access to the fork.
+set -eu
+cd "$(dirname "$0")/.."
+repo=${GITHUB_REPOSITORY:-tajshaik24/DiaTweaks}
+dry_run=${1:-}
+wiki=$(mktemp -d)
+trap 'rm -rf "$wiki"' EXIT
+trap 'exit 130' INT TERM
+git() { command git -c credential.helper= -c credential.helper='!gh auth git-credential' "$@"; }
+
+# Both can be pointed elsewhere, such as at local copies to try a merge.
+fork_wiki=${SYNC_WIKI_FORK:-https://github.com/$repo.wiki.git}
+original_wiki=${SYNC_WIKI_ORIGINAL:-https://github.com/JaceThings/DiaTweaks.wiki.git}
+git clone -q "$fork_wiki" "$wiki"
+cd "$wiki"
+git config user.name "github-actions[bot]"
+git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+git fetch -q "$original_wiki" HEAD
+if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+    echo "The fork's wiki has everything from JaceThings/DiaTweaks' wiki"
+    exit 0
+fi
+
+# Puts the fork's links and sections into the original's Home.md and _Sidebar.md, once.
+fork_sections() {
+    python3 -I - <<'EOF'
+icon = lambda k: f'<img src="https://raw.githubusercontent.com/wiki/tajshaik24/DiaTweaks/icons/{k}.png" width="20" height="20" align="absmiddle" alt="">&nbsp;&nbsp;'
+head = '<tr><th width="440" align="left">Tweak</th><th width="360" align="left">What it does</th></tr>'
+row = lambda k, page, title, what: f'<tr><td>{icon(k)}<a href="{page}">{title}</a></td><td>{what}</td></tr>'
+def put(text, marker, new, before):
+    if new.strip() in text: return text
+    if marker not in text: raise SystemExit(f"can't place the fork's section: no {marker.strip()!r}")
+    return text.replace(marker, new + marker if before else marker + new, 1)
+
+s = open('_Sidebar.md').read()
+s = put(s, '[All tweaks](Home)\n', '\n[How this fork differs](Differences-from-the-Original)\n', before=False)
+s = put(s, '- **Profiles**\n', '- **Horizontal Tabs**\n  - [Hide Pinned Tabs](Hide-Pinned-Tabs)\n  - [Hide Profile Name](Hide-Profile-Name)\n', before=True)
+s = put(s, '- **Help**\n', '- **Privacy**\n  - [uBlock Origin](uBlock-Origin)\n', before=True)
+open('_Sidebar.md', 'w').write(s)
+
+h = open('Home.md').read()
+note = ('This is the wiki of [tajshaik24/DiaTweaks](https://github.com/tajshaik24/DiaTweaks), a fork of JaceThings/DiaTweaks. '
+        'It adds the **Horizontal Tabs** and **Privacy** tweaks below, and a few fixes: see [how this fork differs](Differences-from-the-Original). '
+        "The original's pages are copied in every day.\n\n")
+if note not in h: h = note + h.lstrip('\n')
+h = put(h, '## Profiles\n', '## Horizontal Tabs\n\n<table>\n' + head + '\n'
+    + row('hidePinnedTabsInTabBar', 'Hide-Pinned-Tabs', 'Hide Pinned Tabs', 'Takes pinned tabs out of the tab bar when tabs are at the top') + '\n'
+    + row('hideProfileName', 'Hide-Profile-Name', 'Hide Profile Name', 'Shows only the profile dots beside the window buttons, without the name') + '\n</table>\n\n', before=True)
+h = put(h, '## Adding a tweak\n', '## Privacy\n\n<table>\n' + head + '\n'
+    + row('uBlockOrigin', 'uBlock-Origin', 'uBlock Origin', 'Blocks ads and trackers with the full uBlock Origin, which Dia’s Chromium no longer allows') + '\n</table>\n\n', before=True)
+open('Home.md', 'w').write(h)
+EOF
+}
+
+new=$(git rev-list --count HEAD..FETCH_HEAD)
+echo "JaceThings/DiaTweaks' wiki has $new new commits"
+if ! git merge -q --no-edit -m "Merge JaceThings/DiaTweaks' wiki into the fork's" FETCH_HEAD; then
+    conflicts=$(git diff --name-only --diff-filter=U)
+    others=$(printf '%s\n' "$conflicts" | grep -vxE 'Home\.md|_Sidebar\.md' || true)
+    if [ -n "$others" ]; then
+        git merge --abort
+        echo "Merging JaceThings/DiaTweaks' wiki conflicts with the fork's pages; merge these by hand:" >&2
+        printf '%s\n' "$others" | sed 's/^/  /' >&2
+        exit 1
+    fi
+    for f in $conflicts; do git checkout -q --theirs -- "$f"; done
+    fork_sections
+    git add -- $conflicts
+    git commit -q --no-edit
+    echo "Took the original's $(printf '%s' "$conflicts" | tr '\n' ' ' | sed 's/ $//') and added the fork's sections back"
+fi
+# The original may have renamed a heading the fork's sections sit next to; fail rather than lose them.
+fork_sections
+if ! git diff --quiet; then git commit -q -am "Put the fork's sections back on Home and in the sidebar"; fi
+
+if [ "$dry_run" = --dry-run ]; then
+    git log --oneline -3
+    echo "Dry run: not pushed"
+    exit 0
+fi
+git push -q origin HEAD
+echo "Pushed the merged wiki"

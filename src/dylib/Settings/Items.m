@@ -80,7 +80,8 @@ NSString *DPWhyHidden(DPPatch *patch) { return DPShownOn(patch) ? DPWhyHiddenBy(
 NSURL *DPWikiURL(DPPatch *patch) {
     if (DPIsLocalPatch(patch)) return nil;
     NSString *page = [patch->title stringByReplacingOccurrencesOfString:@" " withString:@"-"];
-    return [NSURL URLWithString:[@"https://github.com/JaceThings/DiaTweaks/wiki/" stringByAppendingString:page]];
+    // The fork's wiki: the original's pages, merged in daily by scripts/sync-wiki, plus the fork's own tweaks.
+    return [NSURL URLWithString:[@"https://github.com/tajshaik24/DiaTweaks/wiki/" stringByAppendingString:page]];
 }
 
 NSArray<NSString *> *DPRelaunchingOnPause(void) {

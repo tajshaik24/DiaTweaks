@@ -18,6 +18,7 @@ jobs:
       - run: make
       - run: make check
       - run: scripts/cargo test --manifest-path cli/Cargo.toml
-      # The wiki goes live after the code it documents merges, so a missing page warns instead of failing.
+      # The wiki goes live after the code it documents merges (and the original's pages reach the fork's wiki a day
+      # later, through scripts/sync-wiki), so a missing page warns instead of failing.
       - run: scripts/check-tweak-docs
         continue-on-error: true

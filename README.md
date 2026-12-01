@@ -4,7 +4,23 @@ Small tweaks for [Dia](https://www.diabrowser.com) that stay in place when Dia u
 
 Unofficial and not affiliated with The Browser Company. Apple Silicon, macOS 14 or later.
 
-This is a fork of [JaceThings/DiaTweaks](https://github.com/JaceThings/DiaTweaks). It updates itself from this fork's releases, and pulls in the original's changes from time to time. The wiki pages and Settings previews still come from the original.
+This is a fork of [JaceThings/DiaTweaks](https://github.com/JaceThings/DiaTweaks). It takes in every change from the original each day and adds its own on top.
+
+## What's different in this fork
+
+**Three tweaks the original doesn't have:**
+
+- **[uBlock Origin](https://github.com/tajshaik24/DiaTweaks/wiki/uBlock-Origin)** (Privacy). The full uBlock Origin, not Lite, in Dia, whose Chromium no longer allows Manifest V2 extensions. DiaTweaks downloads a checked release, reopens Chromium's Manifest V2 check in memory each time Dia starts, and keeps uBlock Origin up to date with each fork release.
+- **[Hide Pinned Tabs](https://github.com/tajshaik24/DiaTweaks/wiki/Hide-Pinned-Tabs)** (Horizontal Tabs). With tabs at the top, takes pinned tabs out of the tab bar. They stay pinned.
+- **[Hide Profile Name](https://github.com/tajshaik24/DiaTweaks/wiki/Hide-Profile-Name)** (Horizontal Tabs). With tabs at the top, shows only the profile dots beside the window buttons, without the name. With either one on, that box goes once it's empty, and your tabs move up beside the window buttons.
+
+**Fixes:** Google Meet calls no longer reload when you press ⌘T with Open New Tabs in Command Bar on. Dia no longer stacks two command bars in one window or crashes on a stale one, or aborts building its menus. Hide New Tab Logo works on Dia 1.58, and updates waiting to install on quit really do.
+
+**Updates and releases:** DiaTweaks updates itself from [this fork's releases](https://github.com/tajshaik24/DiaTweaks/releases), named after the original's with one more number (`v1.2.0.2` is the fork's second release on the original's 1.2.0). A daily job merges the original, pins the newest uBlock Origin, tests everything, and publishes a release when anything changed.
+
+**[The wiki](https://github.com/tajshaik24/DiaTweaks/wiki)** has every page from the original's, merged in daily, plus the fork's own. Settings' "Read more on the wiki" links go there. [Every difference, in detail →](https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original)
+
+The fork reads the same settings as the original, so you can move between them and keep your tweaks.
 
 ## Tweaks
 
@@ -15,7 +31,7 @@ Each tweak changes one thing about Dia: it hides something you don't use, change
 | Page | The padding and corners around web pages, saving them, and the mouse's back and forward buttons |
 | Toolbar | The toolbar, its buttons and the address field |
 | Sidebar & Tab Bar | The sidebar, pinned tabs and tab groups |
-| Horizontal Tabs | Pinned tabs and the profile box beside the window buttons when tabs are at the top |
+| Horizontal Tabs | Pinned tabs and the profile box beside the window buttons when tabs are at the top (this fork only) |
 | Profiles | Profile emoji and colors, the private window theme, switching with ⌘1–9, and deleting profiles from the sidebar |
 | Tabs | Grouping, unloading, closing and reopening tabs |
 | Command Bar | The command bar and what it suggests |
@@ -26,11 +42,11 @@ Each tweak changes one thing about Dia: it hides something you don't use, change
 | Passwords | Password managers and passkeys |
 | Links | Opening links in Little Dia or Peek, and the address shown on hover |
 | Network | Getting past networks that block sites by name |
-| Privacy | Blocking ads and trackers with the full uBlock Origin |
+| Privacy | Blocking ads and trackers with the full uBlock Origin (this fork only) |
 
 Turn them on and off in **Dia → Settings → Patches**, or with the `diatweaks` command. Each one's Settings page links to its wiki page, which says what it does and when you'd want it. Experimental tweaks stay out of the list until you switch on **Show Experimental Tweaks** in **Settings → Home** (or click **Show** at the bottom of **Patches**). Home is also where you back up or import your settings.
 
-[See all tweaks →](https://github.com/JaceThings/DiaTweaks/wiki)
+[See all tweaks →](https://github.com/tajshaik24/DiaTweaks/wiki)
 
 ## Install
 
@@ -156,21 +172,21 @@ No. It only does anything while Dia is open.
 <details>
 <summary><strong>Does anything stop working?</strong></summary>
 
-Apple Passwords, its passkeys and 1Password only trust the original Dia, so in the patched one they stop working until you switch on the matching tweak in **Dia → Settings → Patches → Password Managers** (under **Passwords**). Those run the original Dia as a go-between (hidden for 1Password, in a small window behind the Touch ID prompt for passkeys), which is why they're off by default. [How it works →](https://github.com/JaceThings/DiaTweaks/wiki/Allow-iCloud-Passkeys)
+Apple Passwords, its passkeys and 1Password only trust the original Dia, so in the patched one they stop working until you switch on the matching tweak in **Dia → Settings → Patches → Password Managers** (under **Passwords**). Those run the original Dia as a go-between (hidden for 1Password, in a small window behind the Touch ID prompt for passkeys), which is why they're off by default. [How it works →](https://github.com/tajshaik24/DiaTweaks/wiki/Allow-iCloud-Passkeys)
 
 </details>
 
 <details>
 <summary><strong>Why does my passkey prompt only offer "Use a phone or tablet"?</strong></summary>
 
-Dia shows a QR code or asks for a USB security key because it can't reach the passkeys on your Mac. To load tweaks, DiaTweaks has to sign Dia again, and macOS only lets an app use passkeys on the Mac itself (Touch ID, Apple Passwords) if the company that made it signed it. To get the Touch ID prompt back for passkeys saved in Apple Passwords, switch on **Allow iCloud Passkeys** in **Dia → Settings → Patches → Password Managers**, or run `diatweaks enable passkeys`, then relaunch Dia. It only works on websites. It can't help with a passkey a browser extension asks for itself, like a password manager unlocking itself. For those, use the extension's master password, or run `diatweaks restore` to go back to the original Dia. [How it works →](https://github.com/JaceThings/DiaTweaks/wiki/Allow-iCloud-Passkeys)
+Dia shows a QR code or asks for a USB security key because it can't reach the passkeys on your Mac. To load tweaks, DiaTweaks has to sign Dia again, and macOS only lets an app use passkeys on the Mac itself (Touch ID, Apple Passwords) if the company that made it signed it. To get the Touch ID prompt back for passkeys saved in Apple Passwords, switch on **Allow iCloud Passkeys** in **Dia → Settings → Patches → Password Managers**, or run `diatweaks enable passkeys`, then relaunch Dia. It only works on websites. It can't help with a passkey a browser extension asks for itself, like a password manager unlocking itself. For those, use the extension's master password, or run `diatweaks restore` to go back to the original Dia. [How it works →](https://github.com/tajshaik24/DiaTweaks/wiki/Allow-iCloud-Passkeys)
 
 </details>
 
 <details>
 <summary><strong>Why don't website notifications show a banner?</strong></summary>
 
-Website notifications work in a locally signed Dia on macOS 27: the system services that show them all accept DiaTweaks' signature. If a banner is missing, check two things first. The site needs permission to send notifications (click the site button in the address bar if you missed the prompt), and **Dia** needs to be switched on with **Banners** or **Alerts** under **System Settings → Notifications**. If you updated from DiaTweaks 1.1.9 or earlier and banners stay hidden while the site's sound still plays, Notification Center may be holding a stale entry from before DiaTweaks registered Dia again after swapping it in. Run `diatweaks update`, then run `killall NotificationCenter` once in Terminal so Notification Center loads Dia again. [What we found →](https://github.com/JaceThings/DiaTweaks/wiki/Discoveries-Notifications)
+Website notifications work in a locally signed Dia on macOS 27: the system services that show them all accept DiaTweaks' signature. If a banner is missing, check two things first. The site needs permission to send notifications (click the site button in the address bar if you missed the prompt), and **Dia** needs to be switched on with **Banners** or **Alerts** under **System Settings → Notifications**. If you updated from DiaTweaks 1.1.9 or earlier and banners stay hidden while the site's sound still plays, Notification Center may be holding a stale entry from before DiaTweaks registered Dia again after swapping it in. Run `diatweaks update`, then run `killall NotificationCenter` once in Terminal so Notification Center loads Dia again. [What we found →](https://github.com/tajshaik24/DiaTweaks/wiki/Discoveries-Notifications)
 
 </details>
 

@@ -110,3 +110,15 @@ jobs:
           git merge --abort 2>/dev/null || true
           git reset -q --hard HEAD
           scripts/sync-upstream $DRY_RUN
+
+  # The fork's wiki is the original's plus the fork's own pages (see scripts/sync-wiki). It needs no Mac, so it runs
+  # every day whether or not the code has anything new. A conflict the script can't settle fails this job, and
+  # GitHub's email about the failed run is the signal; nothing is pushed.
+  wiki:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/sync-wiki ${{ inputs.dry_run && '--dry-run' || '' }}

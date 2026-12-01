@@ -6,7 +6,7 @@ manifest=build/patches.json
 wiki=$(mktemp -d)
 trap 'rm -rf "$wiki"' EXIT
 trap 'exit 130' INT TERM
-git clone -q --depth 1 https://github.com/JaceThings/DiaTweaks.wiki.git "$wiki"
+git clone -q --depth 1 "https://github.com/${GITHUB_REPOSITORY:-tajshaik24/DiaTweaks}.wiki.git" "$wiki"
 
 titles=$(python3 -c '
 import json, sys
