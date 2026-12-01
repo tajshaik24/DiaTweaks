@@ -1,30 +1,58 @@
-# DiaTweaks
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="DiaTweaks icon">
+</p>
 
-Small tweaks for [Dia](https://www.diabrowser.com) that stay in place when Dia updates.
+<h1 align="center">DiaTweaks</h1>
 
-Unofficial and not affiliated with The Browser Company. Apple Silicon, macOS 14 or later.
+<p align="center">Small tweaks for <a href="https://www.diabrowser.com">Dia</a> that stay in place when Dia updates, now with the full uBlock Origin.</p>
 
-This is a fork of [JaceThings/DiaTweaks](https://github.com/JaceThings/DiaTweaks). It takes in every change from the original each day and adds its own on top.
+<p align="center"><a href="https://github.com/tajshaik24/DiaTweaks/wiki"><b>Wiki</b></a> · <a href="https://github.com/tajshaik24/DiaTweaks/releases/latest"><b>Latest release</b></a> · <a href="https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original"><b>How this fork differs</b></a></p>
 
-## What's different in this fork
+DiaTweaks keeps an untouched copy of Dia and runs a second copy with a small add-on that changes parts of Dia while it runs:
 
-**Three tweaks the original doesn't have:**
+- **Over 110 tweaks** — hide what you don't use, change how Dia looks, or add what it doesn't do, from the
+  toolbar and sidebar to the command bar, Peek and Dia's AI. Each has a page on [the wiki](https://github.com/tajshaik24/DiaTweaks/wiki).
+- **Settings inside Dia** — every tweak has a switch in **Dia → Settings → Patches**, grouped as below, with a
+  preview and a link to its wiki page.
+- **The `diatweaks` command** — turn tweaks on and off, pause them all, export your settings, or update from Terminal.
+- **Survives Dia updates** — Dia's own updater is off; **Software Update** in Settings fetches a new Dia or DiaTweaks
+  and patches Dia again, installing when you quit if you like.
+- **Your own tweaks** — drop a `.m` file, a pull request `.patch` or a `.dylib` into a folder and it gets its own
+  switch ([Local Tweaks](#local-tweaks)).
+- **Easy to undo** — pause every tweak at once to see whether a problem is Dia's, Dia opens with tweaks off after
+  two crashes in a row, and **Restore…** puts the original Dia back.
 
-- **[uBlock Origin](https://github.com/tajshaik24/DiaTweaks/wiki/uBlock-Origin)** (Privacy). The full uBlock Origin, not Lite, in Dia, whose Chromium no longer allows Manifest V2 extensions. DiaTweaks downloads a checked release, reopens Chromium's Manifest V2 check in memory each time Dia starts, and keeps uBlock Origin up to date with each fork release.
-- **[Hide Pinned Tabs](https://github.com/tajshaik24/DiaTweaks/wiki/Hide-Pinned-Tabs)** (Horizontal Tabs). With tabs at the top, takes pinned tabs out of the tab bar. They stay pinned.
-- **[Hide Profile Name](https://github.com/tajshaik24/DiaTweaks/wiki/Hide-Profile-Name)** (Horizontal Tabs). With tabs at the top, shows only the profile dots beside the window buttons, without the name. With either one on, that box goes once it's empty, and your tabs move up beside the window buttons.
+Unofficial and not affiliated with The Browser Company. Requires macOS 14 or later on Apple Silicon.
 
-**Fixes:** Google Meet calls no longer reload when you press ⌘T with Open New Tabs in Command Bar on. Dia no longer stacks two command bars in one window or crashes on a stale one, or aborts building its menus. Hide New Tab Logo works on Dia 1.58, and updates waiting to install on quit really do.
+## This fork
 
-**Updates and releases:** DiaTweaks updates itself from [this fork's releases](https://github.com/tajshaik24/DiaTweaks/releases), named after the original's with one more number (`v1.2.0.2` is the fork's second release on the original's 1.2.0). A daily job merges the original, pins the newest uBlock Origin, tests everything, and publishes a release when anything changed.
+This is a fork of [JaceThings/DiaTweaks](https://github.com/JaceThings/DiaTweaks). A daily job merges every change
+from the original, and the fork adds these on top:
 
-**[The wiki](https://github.com/tajshaik24/DiaTweaks/wiki)** has every page from the original's, merged in daily, plus the fork's own. Settings' "Read more on the wiki" links go there. [Every difference, in detail →](https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original)
+- **The full uBlock Origin** — not Lite: the real [uBlock Origin](https://github.com/tajshaik24/DiaTweaks/wiki/uBlock-Origin),
+  which Dia's Chromium no longer allows. DiaTweaks downloads a checked release, reopens Chromium's Manifest V2
+  check in memory each time Dia starts, and moves to each new uBlock Origin with the next fork release. Under
+  **Privacy** in Settings.
+- **Horizontal Tabs** — with tabs at the top, [Hide Pinned Tabs](https://github.com/tajshaik24/DiaTweaks/wiki/Hide-Pinned-Tabs)
+  takes pinned tabs out of the tab bar, and [Hide Profile Name](https://github.com/tajshaik24/DiaTweaks/wiki/Hide-Profile-Name)
+  shows only the profile dots beside the window buttons. Once that box is empty it goes, and your tabs move up
+  beside the window buttons.
+- **Fixes** — Google Meet calls no longer reload when ⌘T opens the command bar, Dia no longer stacks two command
+  bars in a window or crashes on a stale one, it no longer aborts building its menus, Hide New Tab Logo works on
+  Dia 1.58, and updates set to install on quit really do.
+- **Its own releases** — DiaTweaks updates itself from [this fork's releases](https://github.com/tajshaik24/DiaTweaks/releases),
+  named after the original's with one more number: `v1.2.0.2` is the fork's second release on the original's 1.2.0.
+  When the original changes or a new uBlock Origin ships, the daily job builds, tests and publishes one.
+- **Its own wiki** — [the wiki](https://github.com/tajshaik24/DiaTweaks/wiki) has every page from the original's,
+  merged in daily, plus the fork's own. Settings' "Read more on the wiki" links go there.
+- **Same settings** — the fork reads and writes the same settings as the original, so you can move between them
+  and keep your tweaks. The original ignores the fork's three tweaks.
 
-The fork reads the same settings as the original, so you can move between them and keep your tweaks.
+[Every difference, in detail →](https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original)
 
 ## Tweaks
 
-Each tweak changes one thing about Dia: it hides something you don't use, changes how something looks, or adds something Dia doesn't do. They're grouped as they are in Settings:
+They're grouped as they are in Settings:
 
 | Section | What the tweaks there change |
 |---|---|
@@ -99,7 +127,7 @@ Tweak names work as keys or titles, like `hideToolbar` or `"Hide Toolbar"`, and 
 
 Have a tweak of your own that isn't in DiaTweaks? Drop a `.m` file, a GitHub pull request `.patch`, or a prebuilt `.dylib` into `~/Library/Application Support/DiaPatches/local/` and it runs like any other tweak, with its own switch in Settings. It compiles against the headers inside the installed `DiaPatches.dylib`, so it keeps working across Dia and DiaTweaks updates, and no update or uninstall deletes it. `diatweaks local add` also takes a GitHub link, like a pull request's address. **Dia → Settings → Patches → App → Local Tweaks** has **Add Tweak…**, **New Starter Tweak…** and **Open Folder**, and an **Available** list of optional tweaks that install in one click; `diatweaks local` does the same from a terminal. See [docs/local-tweaks.md](docs/local-tweaks.md).
 
-## Updating
+## Updates
 
 Dia's own updater is switched off. **Settings → Home → Software Update** checks for a new Dia and a new DiaTweaks release, downloads either one, and relaunches Dia to install it, like macOS's Software Update. Under **Automatic Updates**, pick for each of Dia and DiaTweaks: off, just show updates, download them, or download and install them when you quit (the default). A DiaTweaks you built from source with `install.sh` is never downloaded or replaced automatically: **Update Now** or `diatweaks update` installs the latest release, and automatic updates apply from then on.
 
