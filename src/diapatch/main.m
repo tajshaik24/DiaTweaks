@@ -445,6 +445,11 @@ static NSArray<NSString *> *signer(void) {
     return @[ @"-" ];
 }
 
+static BOOL signBinary(NSString *path, NSArray<NSString *> *identity) {
+    NSArray<NSString *> *codesign = [@[ @"/usr/bin/codesign", @"--force", @"--timestamp=none", @"--sign" ] arrayByAddingObjectsFromArray:identity];
+    return check([codesign arrayByAddingObject:path]);
+}
+
 static BOOL sign(NSString *app) {
     NSArray *codesign = [@[ @"/usr/bin/codesign", @"--force", @"--timestamp=none", @"--sign" ] arrayByAddingObjectsFromArray:signer()];
     // Entitlements tied to The Browser Company's profile make AMFI refuse to launch a re-signed Dia.
@@ -793,6 +798,13 @@ static BOOL applyTweaks(void) {
     // Records each staged item's inode so a resumed apply never swaps an old swapped-out item back.
     NSString *started = [gStagedTweaks stringByAppendingPathComponent:@".applying"];
     BOOL resumed = exists(started);
+    if (ok && !resumed) {
+        NSArray<NSString *> *identity = signer();
+        for (NSString *name in @[ @DYLIB, @"diapatch", @"diatweaks" ]) {
+            NSString *staged = [gStagedTweaks stringByAppendingPathComponent:name];
+            ok = ok && (!exists(staged) || signBinary(staged, identity));
+        }
+    }
     NSDictionary *manifest = resumed ? [NSDictionary dictionaryWithContentsOfFile:started] : nil;
     NSMutableDictionary<NSString *, NSNumber *> *inodes = [NSMutableDictionary dictionary];
     for (NSString *name in targets) {

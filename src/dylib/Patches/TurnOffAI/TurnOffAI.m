@@ -23,7 +23,7 @@ BOOL DPIsAITitle(NSString *title) {
 static BOOL DPIsAIView(NSView *view) {
     return DPIsChatButton(view) || DPIsKind(view, DPDiaLibraryButton) || DPIsKind(view, DPDiaLibraryCell)
         || DPIsKind(view, DPDiaSkillsSuggestions) || DPIsKind(view, DPDiaPersonalizeButton) || DPIsKind(view, DPDiaChatUsage)
-        || DPIsKind(view, DPDiaCapabilityButton) || DPIsKind(view, DPDiaTrialButton) || DPIsSingleAppUpsellBar(view);
+        || DPIsKind(view, DPDiaCapabilityButton) || DPIsKind(view, DPDiaTrialButton) || DPIsKind(view, DPDiaAppsUpsellBar);
 }
 
 static void DPHost_layout(NSView *self, SEL _cmd) {

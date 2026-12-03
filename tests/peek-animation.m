@@ -871,6 +871,56 @@ static void TestDegenerate(void) {
     [window close];
 }
 
+// Dia's own Peek opened by dropping a dragged link has no link of Dia's to grow out of, so Genie grows out of where the drag began.
+static void TestDraggedLink(void) {
+    DPPeekAnimation.on = YES;
+    NSWindow *window = MakeWindow(), *other = MakeWindow();
+    NSRect inWindow = NSMakeRect(300, 200, 80, 20), onScreen = [window convertRectToScreen:inWindow];
+    DPPeekHostInfo info;
+
+    // Dia's collapsed model needs a link to shrink to, so the fake Dia uses the card's centre, as TestDegenerate does.
+    Host *host = MakeHost(window, NSZeroRect, NO);
+    gLink = NSMakeRect(NSMidX(host->expandedFrame) - 40, NSMidY(host->expandedFrame) - 10, 80, 20);
+    DiaSetModel(host, NO);
+    DPPeekNoteDraggedLink(window, onScreen);
+    OpenAndSettle(host);
+    NSRect expected = [host convertRect:inWindow fromView:nil];
+    CHECK(DPPeekReadHost(host, &info) && NSEqualRects(DPPeekLink(host, &info), expected),
+          "a Peek Dia opens with no link of its own grows out of the dragged link, got %@", NSStringFromRect(DPPeekLink(host, &info)));
+    __block BOOL closed = NO;
+    DiaSetExpanded(host, NO, NO, ^{ closed = YES; });
+    CHECK(DPPeekReadHost(host, &info) && NSEqualRects(DPPeekLink(host, &info), expected), "and closes back into the dragged link");
+    CHECK(DPPumpUntil(^BOOL { return closed; }), "the dragged Peek closes");
+    Settle();
+    OpenAndSettle(host);
+    NSRect centre = NSMakeRect(NSMidX(host->expandedFrame) - 40, NSMidY(host->expandedFrame) - 10, 80, 20);
+    CHECK(DPPeekReadHost(host, &info) && NSEqualRects(DPPeekLink(host, &info), centre), "the next Peek, not dragged, grows from the centre again");
+    [host removeFromSuperview];
+
+    // Dia aims a dropped link's Peek at the pointer, which is over the drop card.
+    Host *aimed = MakeHost(window, NSMakeRect(220, 380, 80, 40), YES);
+    DPPeekNoteDraggedLink(window, onScreen);
+    OpenAndSettle(aimed);
+    CHECK(DPPeekReadHost(aimed, &info) && NSEqualRects(DPPeekLink(aimed, &info), [aimed convertRect:inWindow fromView:nil]),
+          "the dragged link wins over the pointer Dia aimed at");
+    [aimed removeFromSuperview];
+    Host *own = MakeHost(window, NSMakeRect(220, 380, 300, 40), YES);
+    OpenAndSettle(own);
+    CHECK(DPPeekReadHost(own, &info) && NSEqualRects(DPPeekLink(own, &info), gLink), "a Peek that wasn't dragged keeps Dia's own link");
+    [own removeFromSuperview];
+
+    Host *elsewhere = MakeHost(other, NSZeroRect, NO);
+    gLink = NSMakeRect(NSMidX(elsewhere->expandedFrame) - 40, NSMidY(elsewhere->expandedFrame) - 10, 80, 20);
+    DiaSetModel(elsewhere, NO);
+    DPPeekNoteDraggedLink(window, onScreen);
+    OpenAndSettle(elsewhere);
+    NSRect otherCentre = NSMakeRect(NSMidX(elsewhere->expandedFrame) - 40, NSMidY(elsewhere->expandedFrame) - 10, 80, 20);
+    CHECK(DPPeekReadHost(elsewhere, &info) && NSEqualRects(DPPeekLink(elsewhere, &info), otherCentre), "a Peek in another window ignores the dragged link");
+    [elsewhere removeFromSuperview];
+    [window close];
+    [other close];
+}
+
 static void TestToggle(void) {
     DPPeekAnimation.on = YES;
     NSWindow *window = MakeWindow();
@@ -1539,6 +1589,7 @@ int main(void) {
         DPRunTest(TestReduceMotion);
         DPRunTest(TestReduceMotionExpand);
         DPRunTest(TestDegenerate);
+        DPRunTest(TestDraggedLink);
         DPRunTest(TestToggle);
         DPRunTest(TestParking);
         DPRunTest(TestExpandKeepsTab);

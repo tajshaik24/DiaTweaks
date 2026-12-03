@@ -10,7 +10,6 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {}
 void DPInstallAIRows(void) {}
 void DPApplyAIRows(void) {}
 void DPDismissConnectAppPrompts(void) {}
-BOOL DPIsSingleAppUpsellBar(NSView *view) { return NO; }
 BOOL DPShortcutRecording(void) { return NO; }
 BOOL DPSavedOn(DPPatch *patch) { return NO; }
 void DPOnLaunch(void (^block)(void)) {}

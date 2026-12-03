@@ -52,8 +52,10 @@ BOOL DPAnyHidesOn(void) {
 
 // A layout pass asks about every view in a hide host, so a miss is remembered until its label, subviews or parent
 // changes; capsule buttons and upsell bars inspect inner controls or text that can mutate later, so they re-run.
+// An upsell bar re-runs after a hit too: Turn Off AI takes every bar, and its text decides the other rules later.
 static NSArray<NSValue *> *DPHiders(NSView *view) {
-    NSArray<NSValue *> *cached = DPGet(view, &DPHidersKey);
+    BOOL upsellBar = DPIsKind(view, DPDiaAppsUpsellBar);
+    NSArray<NSValue *> *cached = upsellBar ? nil : DPGet(view, &DPHidersKey);
     if (cached) return cached;
     DPCacheHidePatches();
     DPShareLabel(view);
@@ -76,9 +78,9 @@ static NSArray<NSValue *> *DPHiders(NSView *view) {
     }
     DPShareLabel(nil);
     if (hiders) {
-        DPSet(view, &DPHidersKey, hiders);
+        if (!upsellBar) DPSet(view, &DPHidersKey, hiders);
         if (miss) DPSet(view, &DPHidersUnmatchedKey, nil);
-    } else if (!DPIsKind(view, DPDiaCapsuleButton) && !DPIsKind(view, DPDiaAppsUpsellBar)) {
+    } else if (!DPIsKind(view, DPDiaCapsuleButton) && !upsellBar) {
         if (!miss) {
             miss = [DPHideMiss new];
             DPSet(view, &DPHidersUnmatchedKey, miss);

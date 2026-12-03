@@ -72,7 +72,6 @@ void DPDrawProgressShader(CAMetalLayer *layer, CGFloat progress, CGFloat cycle, 
 void DPEnforceHides(NSView *host) {}
 void DPApplyHides(DPPatch *patch) {}
 void DPDismissConnectAppPrompts(void) {}
-BOOL DPIsSingleAppUpsellBar(NSView *view) { return NO; }
 void DPAddLaunchFlag(NSString *flag) {}
 void DPDropLaunchFlag(NSString *flag) {}
 BOOL DPSavedOn(DPPatch *patch) { return NO; }

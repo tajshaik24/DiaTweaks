@@ -49,9 +49,28 @@ NSArray<NSView *> *DPFindViews(const char *name) {
 }
 @end
 
+@interface DPFakeStateSubject : NSObject {
+@public
+    BOOL isTabHovered;
+    BOOL isTabSelected;
+    uint8_t closeButtonDisplayMode;
+}
+@end
+@implementation DPFakeStateSubject
+@end
+
+@interface DPFakeContentViewModel : NSObject {
+@public
+    id stateSubject;
+}
+@end
+@implementation DPFakeContentViewModel
+@end
+
 @interface _TtC5TabUI14TabContentView : NSView {
 @public
     id attributes;
+    id viewModel;
 }
 @end
 @implementation _TtC5TabUI14TabContentView
@@ -61,11 +80,14 @@ NSArray<NSView *> *DPFindViews(const char *name) {
 @public
     __weak NSView *view;
     int enterCalls;
+    int exitCalls;
 }
 - (void)mouseEntered:(NSEvent *)event;
+- (void)mouseExited:(NSEvent *)event;
 @end
 @implementation _TtC5ARCUI16ViewHoverTracker
 - (void)mouseEntered:(NSEvent *)event { enterCalls++; }
+- (void)mouseExited:(NSEvent *)event { exitCalls++; }
 @end
 
 @interface DPController158 : NSObject {
@@ -307,6 +329,163 @@ int main(void) {
         DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
         CHECK(cHidden->suppressesCloseButton, "hidden window tab restores suppressesCloseButton on apply OFF");
         [hidden close];
+
+        // Dia 1.59/1.60: TabContentViewModel.State.closeButtonDisplayMode controls close button visibility on hover.
+        DPController159 *cHoverPinned = [DPController159 new];
+        cHoverPinned->requestedCloseButtonStyle = 1;
+        DPController159 *cHoverSelected = [DPController159 new];
+        cHoverSelected->requestedCloseButtonStyle = 1;
+        DPController159 *cHoverUnpinned = [DPController159 new];
+        cHoverUnpinned->requestedCloseButtonStyle = 0;
+
+        _TtC5TabUI14TabContentView *contentHoverPinned = nil, *contentHoverSelected = nil, *contentHoverUnpinned = nil;
+        _TtC5TabUI7TabView *tHoverPinned = NewTab160(cHoverPinned, YES, &contentHoverPinned, NULL);
+        _TtC5TabUI7TabView *tHoverSelected = NewTab160(cHoverSelected, YES, &contentHoverSelected, NULL);
+        _TtC5TabUI7TabView *tHoverUnpinned = NewTab160(cHoverUnpinned, NO, &contentHoverUnpinned, NULL);
+
+        DPFakeStateSubject *subPinned = [DPFakeStateSubject new];
+        subPinned->isTabHovered = YES;
+        subPinned->isTabSelected = NO;
+        subPinned->closeButtonDisplayMode = 0;
+        DPFakeContentViewModel *vmPinned = [DPFakeContentViewModel new];
+        vmPinned->stateSubject = subPinned;
+        contentHoverPinned->viewModel = vmPinned;
+
+        DPFakeStateSubject *subSelected = [DPFakeStateSubject new];
+        subSelected->isTabHovered = YES;
+        subSelected->isTabSelected = YES;
+        subSelected->closeButtonDisplayMode = 2;
+        DPFakeContentViewModel *vmSelected = [DPFakeContentViewModel new];
+        vmSelected->stateSubject = subSelected;
+        contentHoverSelected->viewModel = vmSelected;
+
+        DPFakeStateSubject *subUnpinned = [DPFakeStateSubject new];
+        subUnpinned->isTabHovered = YES;
+        subUnpinned->isTabSelected = NO;
+        subUnpinned->closeButtonDisplayMode = 0;
+        DPFakeContentViewModel *vmUnpinned = [DPFakeContentViewModel new];
+        vmUnpinned->stateSubject = subUnpinned;
+        contentHoverUnpinned->viewModel = vmUnpinned;
+
+        visibleTabs = @[tHoverPinned, tHoverSelected, tHoverUnpinned];
+        visibleContents = @[contentHoverPinned, contentHoverSelected, contentHoverUnpinned];
+
+        // While OFF: layout leaves display modes untouched and verifies cleanly.
+        [contentHoverPinned layout];
+        [contentHoverSelected layout];
+        [contentHoverUnpinned layout];
+        CHECK(subPinned->closeButtonDisplayMode == 0, "1.60 hover OFF leaves unselected pinned closeButtonDisplayMode == 0");
+        CHECK(subSelected->closeButtonDisplayMode == 2, "1.60 hover OFF leaves selected pinned closeButtonDisplayMode == 2");
+        CHECK(subUnpinned->closeButtonDisplayMode == 0, "1.60 hover OFF leaves unpinned closeButtonDisplayMode == 0");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 hover verifies while OFF");
+
+        // Turn ON + apply + layout: unselected hovered pinned tab flips to DPDisplayIfSpace (1); selected & unpinned stay untouched.
+        DPPinnedTabCloseButton.on = YES;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        [contentHoverPinned layoutSubtreeIfNeeded];
+        [contentHoverSelected layoutSubtreeIfNeeded];
+        [contentHoverUnpinned layoutSubtreeIfNeeded];
+        CHECK(!contentHoverPinned.needsLayout && !contentHoverSelected.needsLayout && !contentHoverUnpinned.needsLayout,
+              "1.60 hover contents settled layout");
+        CHECK(subPinned->closeButtonDisplayMode == DPDisplayIfSpace, "1.60 hover ON flips unselected hovered pinned tab to DPDisplayIfSpace");
+        CHECK([DPGet(contentHoverPinned, &DPDisplayModeKey) boolValue], "1.60 hover ON records override key");
+        CHECK(subSelected->closeButtonDisplayMode == 2, "1.60 hover ON leaves selected pinned tab at 2");
+        CHECK(!DPGet(contentHoverSelected, &DPDisplayModeKey), "1.60 hover ON does not mark selected pinned tab");
+        CHECK(subUnpinned->closeButtonDisplayMode == 0, "1.60 hover ON leaves unpinned tab untouched");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 hover verifies while ON");
+
+        // If Dia resets closeButtonDisplayMode to 0 while still hovered & unselected: verify catches it before layout, layout restores 1.
+        subPinned->closeButtonDisplayMode = 0;
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) != nil, "1.60 hover verify catches reset closeButtonDisplayMode == 0");
+        [contentHoverPinned layout];
+        CHECK(subPinned->closeButtonDisplayMode == DPDisplayIfSpace, "1.60 hover layout restores DPDisplayIfSpace");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 hover verifies after layout restore");
+
+        // Unhover: stays 0, clears override key, verifies cleanly.
+        subPinned->isTabHovered = NO;
+        subPinned->closeButtonDisplayMode = 0;
+        [contentHoverPinned layout];
+        CHECK(subPinned->closeButtonDisplayMode == 0, "1.60 unhover leaves closeButtonDisplayMode == 0");
+        CHECK(!DPGet(contentHoverPinned, &DPDisplayModeKey), "1.60 unhover clears override key");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 unhover verifies cleanly");
+
+        // Hover entry/exit via ViewHoverTracker syncs display mode and marks layout even when Dia does not.
+        _TtC5ARCUI16ViewHoverTracker *trackerHoverPinned = [_TtC5ARCUI16ViewHoverTracker new];
+        trackerHoverPinned->view = tHoverPinned;
+        CHECK(!contentHoverPinned.needsLayout && !subPinned->isTabHovered && subPinned->closeButtonDisplayMode == 0,
+              "1.60 hover tracker test starts from unhovered settled state");
+
+        subPinned->isTabHovered = YES;
+        subPinned->closeButtonDisplayMode = 0;
+        [trackerHoverPinned mouseEntered:nil];
+        CHECK(trackerHoverPinned->enterCalls == 1, "1.60 hover mouseEntered runs original tracker");
+        CHECK(subPinned->closeButtonDisplayMode == DPDisplayIfSpace,
+              "1.60 hover mouseEntered immediately sets closeButtonDisplayMode == DPDisplayIfSpace");
+        CHECK(contentHoverPinned.needsLayout == YES, "1.60 hover mouseEntered marks content needsLayout");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 hover mouseEntered verifies cleanly");
+        [contentHoverPinned layoutSubtreeIfNeeded];
+        CHECK(!contentHoverPinned.needsLayout && subPinned->closeButtonDisplayMode == DPDisplayIfSpace,
+              "1.60 hover mouseEntered keeps DPDisplayIfSpace after layout");
+
+        subPinned->isTabHovered = NO;
+        subPinned->closeButtonDisplayMode = 0;
+        [trackerHoverPinned mouseExited:nil];
+        CHECK(trackerHoverPinned->exitCalls == 1, "1.60 hover mouseExited runs original tracker");
+        CHECK(![DPGet(contentHoverPinned, &DPDisplayModeKey) boolValue],
+              "1.60 hover mouseExited clears override key");
+        CHECK(contentHoverPinned.needsLayout == YES, "1.60 hover mouseExited marks content needsLayout");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 hover mouseExited verifies cleanly");
+        [contentHoverPinned layoutSubtreeIfNeeded];
+
+        // Re-hover flips to 1; turning OFF + apply immediately restores 0 and verifies cleanly.
+        subPinned->isTabHovered = YES;
+        subPinned->closeButtonDisplayMode = 0;
+        [contentHoverPinned layout];
+        CHECK(subPinned->closeButtonDisplayMode == DPDisplayIfSpace, "1.60 re-hover flips to DPDisplayIfSpace");
+
+        DPPinnedTabCloseButton.on = NO;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        CHECK(subPinned->closeButtonDisplayMode == 0, "1.60 OFF immediately restores closeButtonDisplayMode == 0");
+        CHECK(!DPGet(contentHoverPinned, &DPDisplayModeKey), "1.60 OFF immediately clears override key");
+        CHECK(subSelected->closeButtonDisplayMode == 2, "1.60 OFF leaves selected pinned tab at 2");
+        CHECK(subUnpinned->closeButtonDisplayMode == 0, "1.60 OFF leaves unpinned tab at 0");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 OFF verifies immediately");
+        [contentHoverPinned layoutSubtreeIfNeeded];
+        [contentHoverSelected layoutSubtreeIfNeeded];
+        [contentHoverUnpinned layoutSubtreeIfNeeded];
+        CHECK(subPinned->closeButtonDisplayMode == 0 && subSelected->closeButtonDisplayMode == 2 && subUnpinned->closeButtonDisplayMode == 0,
+              "1.60 OFF stays restored after layout");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.60 OFF verifies after layout");
+
+        // Verify catches stale override key while OFF.
+        DPSet(contentHoverPinned, &DPDisplayModeKey, @YES);
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) != nil, "1.60 OFF verify catches stale override key");
+        DPSet(contentHoverPinned, &DPDisplayModeKey, nil);
+
+        // Also check Dia 1.59 attributes (isInFavoritesOrPinnedContainer).
+        DPController159 *cHover159 = [DPController159 new];
+        cHover159->requestedCloseButtonStyle = 1;
+        _TtC5TabUI14TabContentView *contentHover159 = nil;
+        _TtC5TabUI7TabView *tHover159 = NewTab(cHover159, YES, &contentHover159, NULL);
+        DPFakeStateSubject *sub159 = [DPFakeStateSubject new];
+        sub159->isTabHovered = YES;
+        sub159->isTabSelected = NO;
+        sub159->closeButtonDisplayMode = 0;
+        DPFakeContentViewModel *vm159 = [DPFakeContentViewModel new];
+        vm159->stateSubject = sub159;
+        contentHover159->viewModel = vm159;
+        visibleTabs = @[tHover159];
+        visibleContents = @[contentHover159];
+
+        DPPinnedTabCloseButton.on = YES;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        [contentHover159 layoutSubtreeIfNeeded];
+        CHECK(sub159->closeButtonDisplayMode == DPDisplayIfSpace, "1.59 hover ON flips unselected hovered pinned tab to DPDisplayIfSpace");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.59 hover verifies while ON");
+        DPPinnedTabCloseButton.on = NO;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        CHECK(sub159->closeButtonDisplayMode == 0, "1.59 hover OFF immediately restores closeButtonDisplayMode == 0");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.59 hover verifies after OFF");
     }
     if (failures) return 1;
     puts("PASS: pinned-tab-close-button");
