@@ -795,7 +795,7 @@ static NSDictionary *latestTweaks(int seconds, NSString **problem) {
         return nil;
     }
     NSString *encodedTag = [tag stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
-    NSString *notes = [NSString stringWithFormat:@"https://github.com/JaceThings/DiaTweaks/releases/tag/%@", encodedTag];
+    NSString *notes = [NSString stringWithFormat:@"https://github.com/tajshaik24/DiaTweaks/releases/tag/%@", encodedTag];
     NSString *assetsURL = [NSString stringWithFormat:@"%@/%@", expanded ?: kExpandedAssets, encodedTag];
     NSString *assetsHTML;
     if (fetch(assetsURL, seconds, nil, &assetsHTML) != 0) {
