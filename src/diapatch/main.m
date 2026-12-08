@@ -18,9 +18,10 @@
 static NSString *const kFeed = @"https://releases.diabrowser.com/BoostBrowser-updates.xml";
 static NSString *const kSparkle = @"http://www.andymatuschak.org/xml-namespaces/sparkle";
 static NSString *const kLocalIdentity = @"DiaPatches Local Signing";
-static NSString *const kReleases = @"https://api.github.com/repos/tajshaik24/DiaTweaks/releases/latest";
+static NSString *const kReleases = @"https://github.com/tajshaik24/DiaTweaks/releases/latest";
+static NSString *const kExpandedAssets = @"https://github.com/tajshaik24/DiaTweaks/releases/expanded_assets";
 static NSString *const kReleaseAsset = @"DiaTweaks.zip";
-static NSString *const kCompare = @"https://api.github.com/repos/tajshaik24/DiaTweaks/compare";
+static NSString *const kCompare = @"https://github.com/tajshaik24/DiaTweaks/compare";
 static NSString *const kDiaReleaseNotes = @"https://www.diabrowser.com/release-notes/latest";
 
 static NSString *gHome, *gApp, *gCache, *gPristine, *gStaged, *gReady;
@@ -643,26 +644,167 @@ static NSDictionary *jsonObject(NSString *text) {
     return [object isKindOfClass:NSDictionary.class] ? object : nil;
 }
 
-static NSDictionary *latestTweaks(int seconds, NSString **problem) {
-    NSString *url = env("DIAPATCH_RELEASES") ?: kReleases, *output;
-    if (fetch(url, seconds, nil, &output) != 0) {
-        *problem = [NSString stringWithFormat:@"cannot reach %@: %@", url, offline(output)];
-        return nil;
-    }
+static NSString *tweaksCachePath(void) { return [gCache stringByAppendingPathComponent:@"tweaks.plist"]; }
+
+static NSDictionary *cachedTweaks(NSString *key) {
+    if (!key || [key hasPrefix:@"file:"] || [key containsString:@"|file:"]) return nil;
+    NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:tweaksCachePath()];
+    NSDate *savedAt = saved[@"saved"];
+    if (![saved[@"key"] isEqual:key] || ![saved[@"release"] isKindOfClass:NSDictionary.class] || ![savedAt isKindOfClass:NSDate.class]) return nil;
+    return -savedAt.timeIntervalSinceNow < kFeedCacheAge ? saved[@"release"] : nil;
+}
+
+static void rememberTweaks(NSString *key, NSDictionary *release) {
+    if (!gCache || !key || !release || [key hasPrefix:@"file:"] || [key containsString:@"|file:"]) return;
+    [NSFileManager.defaultManager createDirectoryAtPath:gCache withIntermediateDirectories:YES attributes:nil error:NULL];
+    [@{ @"key" : key, @"release" : release, @"saved" : NSDate.date } writeToFile:tweaksCachePath() atomically:YES];
+}
+
+static NSDictionary *parseTweaksJSON(NSString *output, NSString **problem) {
     NSDictionary *release = jsonObject(output);
     NSArray *assets = [release[@"assets"] isKindOfClass:NSArray.class] ? release[@"assets"] : nil;
     NSDictionary *asset;
     for (id candidate in assets)
         if ([candidate isKindOfClass:NSDictionary.class] && [candidate[@"name"] isEqual:kReleaseAsset]) asset = candidate;
     NSString *digest = asset[@"digest"], *downloadURL = asset[@"browser_download_url"], *tag = release[@"tag_name"];
-    if (![digest isKindOfClass:NSString.class] || ![digest hasPrefix:@"sha256:"] || ![tag isKindOfClass:NSString.class]
-        || ![downloadURL isKindOfClass:NSString.class] || !downloadURL.length) {
-        *problem = [NSString stringWithFormat:@"no %@ in the latest DiaTweaks release", kReleaseAsset];
+    BOOL allowedURL = [downloadURL isKindOfClass:NSString.class] && downloadURL.length
+        && ([downloadURL hasPrefix:@"https://"] || env("DIAPATCH_HOME") != nil);
+    if (![digest isKindOfClass:NSString.class] || ![digest hasPrefix:@"sha256:"] || digest.length <= 7
+        || ![tag isKindOfClass:NSString.class] || !tag.length || !allowedURL) {
+        if (problem) *problem = [NSString stringWithFormat:@"no %@ in the latest DiaTweaks release", kReleaseAsset];
         return nil;
     }
     NSNumber *size = [asset[@"size"] isKindOfClass:NSNumber.class] ? asset[@"size"] : @0;
     NSString *notes = [release[@"html_url"] isKindOfClass:NSString.class] ? release[@"html_url"] : @"";
     return @{ @"tag" : tag, @"digest" : digest, @"size" : size, @"releaseNotes" : notes, @"url" : downloadURL };
+}
+
+static NSString *locationHeaderIn(NSString *headers) {
+    NSString *found;
+    for (NSString *line in [headers componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (line.length >= 9 && [[line substringToIndex:9] caseInsensitiveCompare:@"location:"] == NSOrderedSame)
+            found = trimmed([line substringFromIndex:9]);
+    }
+    return found;
+}
+
+static NSString *parseReleaseTag(NSString *output) {
+    NSString *location = locationHeaderIn(output);
+    NSString *target = location.length ? location : trimmed(output);
+    NSRange marker = [target rangeOfString:@"/releases/tag/"];
+    if (marker.location == NSNotFound) return nil;
+    NSString *raw = [target substringFromIndex:NSMaxRange(marker)];
+    NSRange stop = [raw rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?# \t\r\n"]];
+    if (stop.location != NSNotFound) raw = [raw substringToIndex:stop.location];
+    NSString *tag = [raw stringByRemovingPercentEncoding];
+    if (!tag.length || [tag isEqualToString:@"."] || [tag containsString:@"/"] || [tag containsString:@".."]) return nil;
+    return tag;
+}
+
+static NSDictionary *parseExpandedAssets(NSString *html, NSString *tag, NSString *notes, NSString **problem) {
+    static NSRegularExpression *rowPattern, *hrefPattern, *digestPattern, *sizePattern;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSRegularExpressionOptions dotCase = NSRegularExpressionDotMatchesLineSeparators | NSRegularExpressionCaseInsensitive;
+        rowPattern = [NSRegularExpression regularExpressionWithPattern:@"<li(?=[\\s>])[^>]*>(.*?)</li>" options:dotCase error:NULL];
+        hrefPattern = [NSRegularExpression regularExpressionWithPattern:@"href=\"([^\"]+)\"" options:NSRegularExpressionCaseInsensitive error:NULL];
+        digestPattern = [NSRegularExpression regularExpressionWithPattern:@"sha256:([0-9a-fA-F]{64})(?![0-9a-fA-F])" options:0 error:NULL];
+        sizePattern = [NSRegularExpression regularExpressionWithPattern:@"(?:^|[>\\s])([0-9]+(?:\\.[0-9]+)?)\\s*(B|KB|MB|GB)\\s*</span>" options:0 error:NULL];
+    });
+    NSString *suffix = [@"/" stringByAppendingString:kReleaseAsset];
+    if (html.length && tag.length) {
+        for (NSTextCheckingResult *rowMatch in [rowPattern matchesInString:html options:0 range:NSMakeRange(0, html.length)]) {
+            NSString *row = [html substringWithRange:[rowMatch rangeAtIndex:1]];
+            NSString *downloadURL;
+            for (NSTextCheckingResult *hrefMatch in [hrefPattern matchesInString:row options:0 range:NSMakeRange(0, row.length)]) {
+                NSString *href = [[row substringWithRange:[hrefMatch rangeAtIndex:1]] stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"];
+                NSRange stop = [href rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
+                NSString *path = stop.location == NSNotFound ? href : [href substringToIndex:stop.location];
+                if (![path hasSuffix:suffix]) continue;
+                NSString *resolved = ([href hasPrefix:@"/"] && ![href hasPrefix:@"//"]) ? [@"https://github.com" stringByAppendingString:href] : href;
+                if ([resolved hasPrefix:@"https://"] || (env("DIAPATCH_HOME") && [resolved hasPrefix:@"file://"])) {
+                    downloadURL = resolved;
+                    break;
+                }
+            }
+            if (!downloadURL) continue;
+            NSTextCheckingResult *digestMatch = [digestPattern firstMatchInString:row options:0 range:NSMakeRange(0, row.length)];
+            if (!digestMatch) continue;
+            NSString *digest = [@"sha256:" stringByAppendingString:[row substringWithRange:[digestMatch rangeAtIndex:1]].lowercaseString];
+            long long bytes = 0;
+            NSTextCheckingResult *sizeMatch = [sizePattern firstMatchInString:row options:0 range:NSMakeRange(0, row.length)];
+            if (sizeMatch) {
+                double value = [row substringWithRange:[sizeMatch rangeAtIndex:1]].doubleValue;
+                NSString *unit = [row substringWithRange:[sizeMatch rangeAtIndex:2]];
+                double scale = [unit isEqualToString:@"GB"] ? 1073741824.0
+                    : [unit isEqualToString:@"MB"]          ? 1048576.0
+                    : [unit isEqualToString:@"KB"]          ? 1024.0
+                                                            : 1.0;
+                bytes = (long long)llround(value * scale);
+            }
+            return @{ @"tag" : tag, @"digest" : digest, @"size" : @(bytes), @"releaseNotes" : notes ?: @"", @"url" : downloadURL };
+        }
+    }
+    if (problem) *problem = [NSString stringWithFormat:@"no %@ in the latest DiaTweaks release", kReleaseAsset];
+    return nil;
+}
+
+static NSDictionary *latestTweaks(int seconds, NSString **problem) {
+    NSString *url = env("DIAPATCH_RELEASES") ?: kReleases, *expanded = env("DIAPATCH_EXPANDED_ASSETS"), *output;
+    NSString *cacheKey = expanded ? [NSString stringWithFormat:@"%@|%@", expanded, url] : url;
+    NSDictionary *cached = cachedTweaks(cacheKey);
+    if (cached) return cached;
+
+    if (env("DIAPATCH_RELEASES") && !expanded && ![url hasSuffix:@"/releases/latest"]) {
+        if (fetch(url, seconds, nil, &output) != 0) {
+            if (problem) *problem = [NSString stringWithFormat:@"cannot reach %@: %@", url, offline(output)];
+            return nil;
+        }
+        NSDictionary *result = parseTweaksJSON(output, problem);
+        rememberTweaks(cacheKey, result);
+        return result;
+    }
+
+    int status = -1;
+    if ([url hasPrefix:@"file:"]) {
+        status = fetch(url, seconds, nil, &output);
+    } else {
+        NSString *proto = env("DIAPATCH_HOME") ? @"=https,file" : @"=https";
+        status = run(@[ @"/usr/bin/curl", @"-fsSI", @"--proto", proto, @"--max-time", @(seconds).stringValue, url ], &output);
+        if (status != 0 || !locationHeaderIn(output).length) {
+            NSString *effective;
+            int fallback = run(@[ @"/usr/bin/curl", @"-fsSL", @"--proto", proto, @"--proto-redir", @"=https",
+                                  @"--max-time", @(seconds).stringValue, @"-o", @"/dev/null", @"-w", @"%{url_effective}", url ],
+                               &effective);
+            if (fallback == 0) {
+                status = 0;
+                output = effective;
+            } else if (status == 0) {
+                status = fallback;
+                output = [effective componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
+            }
+        }
+    }
+    if (status != 0) {
+        if (problem) *problem = [NSString stringWithFormat:@"cannot reach %@: %@", url, offline(output)];
+        return nil;
+    }
+    NSString *tag = parseReleaseTag(output);
+    if (!tag) {
+        if (problem) *problem = [NSString stringWithFormat:@"no %@ in the latest DiaTweaks release", kReleaseAsset];
+        return nil;
+    }
+    NSString *encodedTag = [tag stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
+    NSString *notes = [NSString stringWithFormat:@"https://github.com/JaceThings/DiaTweaks/releases/tag/%@", encodedTag];
+    NSString *assetsURL = [NSString stringWithFormat:@"%@/%@", expanded ?: kExpandedAssets, encodedTag];
+    NSString *assetsHTML;
+    if (fetch(assetsURL, seconds, nil, &assetsHTML) != 0) {
+        if (problem) *problem = [NSString stringWithFormat:@"cannot reach %@: %@", assetsURL, offline(assetsHTML)];
+        return nil;
+    }
+    NSDictionary *result = parseExpandedAssets(assetsHTML, tag, notes, problem);
+    rememberTweaks(cacheKey, result);
+    return result;
 }
 
 static NSString *sourceCommit(void) {
@@ -701,10 +843,17 @@ static NSString *sourceNotOlder(NSDictionary *latest) {
     if (!commit || ![latest[@"tag"] isKindOfClass:NSString.class]) return nil;
     NSString *base = env("DIAPATCH_COMPARE") ?: kCompare, *output;
     NSString *tag = [latest[@"tag"] stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet];
-    // Without per_page the answer lists every commit and file between the two.
-    NSString *url = [NSString stringWithFormat:@"%@/%@...%@%@", base, tag, commit, [base hasPrefix:@"https:"] ? @"?per_page=1" : @""];
-    if (fetch(url, 10, nil, &output) != 0) return nil;
-    return [@[ @"ahead", @"identical" ] containsObject:jsonObject(output)[@"status"]] ? [commit substringToIndex:7] : nil;
+    NSString *patchURL = [NSString stringWithFormat:@"%@/%@...%@.patch", base, commit, tag];
+    if ([base hasPrefix:@"file://"]) {
+        NSString *patchPath = [NSURL URLWithString:patchURL].path ?: [[patchURL substringFromIndex:7] stringByRemovingPercentEncoding];
+        if (!exists(patchPath)) {
+            NSString *legacyURL = [NSString stringWithFormat:@"%@/%@...%@", base, tag, commit];
+            if (fetch(legacyURL, 10, nil, &output) != 0) return nil;
+            return [@[ @"ahead", @"identical" ] containsObject:jsonObject(output)[@"status"]] ? [commit substringToIndex:7] : nil;
+        }
+    }
+    int status = run([fetchArgv(patchURL, 10, nil) arrayByAddingObjectsFromArray:@[ @"-r", @"0-63" ]], &output);
+    return status == 0 && output.length == 0 ? [commit substringToIndex:7] : nil;
 }
 
 static BOOL tweaksInstalled(NSDictionary *latest) {

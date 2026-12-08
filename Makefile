@@ -499,6 +499,29 @@ $(eval $(call DIA_160_CHECK,peek-native-chat,com.diapatches.peek-native-chat-tes
 $(eval $(call DIA_160_CHECK,peek-native-preload,com.diapatches.peek-native-preload-test-dia160,DIATWEAKS_DOMAIN=com.diapatches.peek-native-preload-test-dia160))
 $(eval $(call DIA_160_CHECK,peek-tab-indicator,com.diapatches.peek-tab-indicator-test.%s,))
 
+# Dia 1.61 made four Peek host view ivars lazy and renamed expanded to isExpanded.
+define DIA_161_TEST
+build/$(1)-dia161: tests/$(1).m tests/peek-classes.h build/$(1) | build
+	clang $$(CFLAGS) $$(SANITIZE) -DDP_TEST_DIA_161 -Isrc/dylib -framework AppKit -framework QuartzCore -o $$@ tests/$(1).m $(2)
+endef
+
+define DIA_161_CHECK
+check-$(1)-dia161: build/$(1)-dia161
+	$$(call CLEAN_PLIST,$(2),$(3) build/$(1)-dia161)
+
+check: check-$(1)-dia161
+.PHONY: check-$(1)-dia161
+endef
+
+$(eval $(call DIA_161_TEST,peek-animation,$(PEEK_ANIMATION)))
+$(eval $(call DIA_161_TEST,peek-native-chat,$(S_HOOK) $(S_VIEWS)))
+$(eval $(call DIA_161_TEST,peek-native-preload,$(PEEK_NATIVE_PRELOAD)))
+$(eval $(call DIA_161_TEST,peek-tab-indicator,$(PEEK_TAB_INDICATOR)))
+$(eval $(call DIA_161_CHECK,peek-animation,com.diapatches.peek-animation.%s,))
+$(eval $(call DIA_161_CHECK,peek-native-chat,com.diapatches.peek-native-chat-test-dia161,DIATWEAKS_DOMAIN=com.diapatches.peek-native-chat-test-dia161))
+$(eval $(call DIA_161_CHECK,peek-native-preload,com.diapatches.peek-native-preload-test-dia161,DIATWEAKS_DOMAIN=com.diapatches.peek-native-preload-test-dia161))
+$(eval $(call DIA_161_CHECK,peek-tab-indicator,com.diapatches.peek-tab-indicator-test.%s,))
+
 PROFILE_COLOR_PICKER := $(call OBJSAN,$(wildcard src/dylib/Patches/ProfileColorPicker/*.m)) $(S_HOOK) $(S_VIEWS)
 
 build/profile-color-picker: tests/profile-color-picker.m $(PROFILE_COLOR_PICKER) src/dylib/Patches/ProfileColorPicker/ProfileColorPicker.h $(wildcard src/dylib/StdPatch/*.h) | build

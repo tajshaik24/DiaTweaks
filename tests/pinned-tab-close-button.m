@@ -158,6 +158,43 @@ static _TtC5TabUI7TabView *NewTab160(id controller, BOOL pinned, _TtC5TabUI14Tab
 static int failures;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); failures++; } } while (0)
 
+struct DPFakeSwiftMeta {
+    char names[64];
+    struct DPSwiftStructDescriptor desc;
+    struct DPSwiftFieldDescriptor fd;
+    struct DPSwiftFieldRecord recs[3];
+    uintptr_t metaWords[4];
+};
+
+static const void *InitFakeSwiftMeta(struct DPFakeSwiftMeta *m, uint32_t hovOff, uint32_t selOff, uint32_t modeOff) {
+    memset(m, 0, sizeof(*m));
+    memcpy(m->names, "isTabHovered\0isTabSelected\0closeButtonDisplayMode\0", 50);
+    m->desc.fields = (int32_t)((intptr_t)&m->fd - (intptr_t)&m->desc.fields);
+    m->desc.numFields = 3;
+    m->desc.fieldOffsetVectorOffset = 2;
+    m->fd.recordSize = sizeof(struct DPSwiftFieldRecord);
+    m->fd.numFields = 3;
+    const size_t nameStarts[3] = {0, 13, 27};
+    for (int i = 0; i < 3; i++)
+        m->recs[i].fieldName = (int32_t)((intptr_t)(m->names + nameStarts[i]) - (intptr_t)&m->recs[i].fieldName);
+    m->metaWords[0] = 0x200;
+    m->metaWords[1] = (uintptr_t)&m->desc;
+    uint32_t *offs = (uint32_t *)&m->metaWords[2];
+    offs[0] = hovOff;
+    offs[1] = selOff;
+    offs[2] = modeOff;
+    return m->metaWords;
+}
+
+static Class MakeCurrentValueSubjectClass(const char *name, const uintptr_t *extraWords, size_t extraCount) {
+    Class cls = objc_allocateClassPair(NSObject.class, name, 23 * sizeof(uintptr_t));
+    class_addIvar(cls, "currentValue", 64, 0, "[64C]");
+    objc_registerClassPair(cls);
+    uintptr_t *indexed = (uintptr_t *)object_getIndexedIvars((id)cls);
+    for (size_t i = 0; i < extraCount && i + 3 < 23; i++) indexed[i + 3] = extraWords[i];
+    return cls;
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -486,6 +523,71 @@ int main(void) {
         DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
         CHECK(sub159->closeButtonDisplayMode == 0, "1.59 hover OFF immediately restores closeButtonDisplayMode == 0");
         CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "1.59 hover verifies after OFF");
+
+        // Unmapped high pointers and malformed Swift metadata in stateSubject class layout must never SIGSEGV or false-pass verify.
+        static uintptr_t brokenMeta[4] = {0x200, 0xdeadbeef00000000ULL, 0, 0};
+        uintptr_t badWords[] = {0xdeadbeef00000000ULL, 0x7fff000000000000ULL, (uintptr_t)brokenMeta};
+        Class badSubjectCls = MakeCurrentValueSubjectClass("DPUnmappedStateSubject", badWords, 3);
+        DPController159 *cBad = [DPController159 new];
+        cBad->requestedCloseButtonStyle = 1;
+        _TtC5TabUI14TabContentView *contentBad = nil;
+        _TtC5TabUI7TabView *tBad = NewTab160(cBad, YES, &contentBad, NULL);
+        id subBad = [badSubjectCls new];
+        DPFakeContentViewModel *vmBad = [DPFakeContentViewModel new];
+        vmBad->stateSubject = subBad;
+        contentBad->viewModel = vmBad;
+        _TtC5ARCUI16ViewHoverTracker *trackerBad = [_TtC5ARCUI16ViewHoverTracker new];
+        trackerBad->view = tBad;
+        visibleTabs = @[tBad];
+        visibleContents = @[contentBad];
+
+        [contentBad layout];
+        [trackerBad mouseEntered:nil];
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        [tBad layoutSubtreeIfNeeded];
+        CHECK([DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) isEqualToString:@"tab content has no close button display mode"],
+              "unmapped metadata stateSubject fails verify while OFF");
+
+        DPPinnedTabCloseButton.on = YES;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        [tBad layoutSubtreeIfNeeded];
+        [contentBad layout];
+        [trackerBad mouseEntered:nil];
+        CHECK([DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) isEqualToString:@"tab content has no close button display mode"],
+              "unmapped metadata stateSubject fails verify while ON");
+        DPPinnedTabCloseButton.on = NO;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+
+        // Out-of-bounds Swift field offsets must be rejected by instance-size check and fail verify cleanly.
+        static struct DPFakeSwiftMeta oobMeta;
+        uintptr_t oobWords[] = {(uintptr_t)InitFakeSwiftMeta(&oobMeta, 4, 5, 200)};
+        Class oobSubjectCls = MakeCurrentValueSubjectClass("DPOverflowStateSubject", oobWords, 1);
+        vmBad->stateSubject = [oobSubjectCls new];
+        [tBad layoutSubtreeIfNeeded];
+        [contentBad layout];
+        CHECK([DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) isEqualToString:@"tab content has no close button display mode"],
+              "out-of-bounds Swift field offset fails verify");
+
+        // Per-class metadata cache still resolves valid Swift metadata after earlier classes failed.
+        static struct DPFakeSwiftMeta validMeta;
+        uintptr_t validWords[] = {0xdeadbeef00000000ULL, (uintptr_t)InitFakeSwiftMeta(&validMeta, 8, 9, 10)};
+        Class validSubjectCls = MakeCurrentValueSubjectClass("DPValidSwiftStateSubject", validWords, 2);
+        id subValid = [validSubjectCls new];
+        uint8_t *validCur = DPIvar(subValid, "currentValue");
+        validCur[8] = YES;
+        validCur[9] = NO;
+        validCur[10] = DPDisplayNever;
+        vmBad->stateSubject = subValid;
+
+        DPPinnedTabCloseButton.on = YES;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        [contentBad layoutSubtreeIfNeeded];
+        CHECK(validCur[10] == DPDisplayIfSpace, "valid Swift metadata resolves currentValue offsets after failed class");
+        CHECK(DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil, "valid Swift metadata stateSubject verifies while ON");
+        DPPinnedTabCloseButton.on = NO;
+        DPApplyPinnedTabCloseButton(&DPPinnedTabCloseButton);
+        CHECK(validCur[10] == DPDisplayNever && DPVerifyPinnedTabCloseButton(&DPPinnedTabCloseButton) == nil,
+              "valid Swift metadata stateSubject restores and verifies while OFF");
     }
     if (failures) return 1;
     puts("PASS: pinned-tab-close-button");

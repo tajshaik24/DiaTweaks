@@ -56,6 +56,61 @@ message=$(DIAPATCH_HOME="$temporary/home" DIAPATCH_CACHE="$temporary/cache" DIAP
 case $message in *"older than the source build 1111111 "*) echo "ok   self-update names the reason" ;;
     *) echo "FAIL self-update said: $message" >&2; failures=$((failures + 1)) ;; esac
 
+mkdir "$temporary/web-home" "$temporary/expanded" "$temporary/patch-compare"
+printf 'HTTP/2 302 \r\nlocation: https://github.com/JaceThings/DiaTweaks/releases/tag/v2.0.0\r\n\r\n' > "$temporary/web-latest"
+cat > "$temporary/expanded/v2.0.0" <<'HTML'
+<ul data-view-component="true">
+  <li class="Box-row d-flex flex-column flex-md-row">
+    <a href="/JaceThings/DiaTweaks/releases/download/v2.0.0/DiaTweaks.zip"><span class="text-bold">DiaTweaks.zip</span></a>
+    <span class="Truncate-text">sha256:0e6007d7aeb5738a1cdf02accc77f3c27db2e6d313394e24ae9ddff3da275e23</span>
+    <span class="color-fg-muted text-right">28.1 MB</span>
+  </li>
+  <li class="Box-row d-flex flex-column flex-md-row">
+    <a href="/JaceThings/DiaTweaks/archive/refs/tags/v2.0.0.zip"><span class="text-bold">Source code</span> (zip)</a>
+  </li>
+  <li class="Box-row d-flex flex-column flex-md-row">
+    <a href="/JaceThings/DiaTweaks/archive/refs/tags/v2.0.0.tar.gz"><span class="text-bold">Source code</span> (tar.gz)</a>
+  </li>
+</ul>
+HTML
+: > "$temporary/patch-compare/$newer...v2.0.0.patch"
+: > "$temporary/patch-compare/$same...v2.0.0.patch"
+printf 'From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] release\n' > "$temporary/patch-compare/$older...v2.0.0.patch"
+printf 'From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] release\n' > "$temporary/patch-compare/$forked...v2.0.0.patch"
+
+check_web() {
+    available=$(DIAPATCH_HOME="$temporary/web-home" DIAPATCH_CACHE="$temporary/web-cache" DIAPATCH_FEED="file://$temporary/none.xml" \
+        DIAPATCH_RELEASES="file://$temporary/web-latest" DIAPATCH_EXPANDED_ASSETS="file://$temporary/expanded" \
+        DIAPATCH_COMPARE="file://$temporary/patch-compare" DIAPATCH_COMMIT="${3-}" "$diapatch" check --json \
+        | plutil -extract tweaks.available raw -o - -)
+    if [ "$available" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1: available is $available, expected $2" >&2; failures=$((failures + 1)); fi
+}
+
+check_web "web release + .patch compare: ahead" false "$newer"
+check_web "web release + .patch compare: same" false "$same"
+check_web "web release + .patch compare: older" true "$older"
+check_web "web release + .patch compare: forked" true "$forked"
+check_web "web release + .patch compare: unknown" true "$unknown"
+
+web_json=$(DIAPATCH_HOME="$temporary/web-home" DIAPATCH_CACHE="$temporary/web-cache" DIAPATCH_FEED="file://$temporary/none.xml" \
+    DIAPATCH_RELEASES="file://$temporary/web-latest" DIAPATCH_EXPANDED_ASSETS="file://$temporary/expanded" \
+    DIAPATCH_COMPARE="file://$temporary/patch-compare" DIAPATCH_COMMIT="$older" "$diapatch" check --json)
+web_tag=$(printf '%s' "$web_json" | plutil -extract tweaks.latest raw -o - -)
+web_notes=$(printf '%s' "$web_json" | plutil -extract tweaks.releaseNotes raw -o - -)
+web_size=$(printf '%s' "$web_json" | plutil -extract tweaks.size raw -o - -)
+if [ "$web_tag" = "v2.0.0" ] && [ "$web_notes" = "https://github.com/JaceThings/DiaTweaks/releases/tag/v2.0.0" ] && [ "$web_size" -gt 29000000 ]; then
+    echo "ok   web release parses tag, notes and asset size"
+else
+    echo "FAIL web release fields: tag=$web_tag notes=$web_notes size=$web_size" >&2
+    failures=$((failures + 1))
+fi
+
+web_message=$(DIAPATCH_HOME="$temporary/web-home" DIAPATCH_CACHE="$temporary/web-cache" \
+    DIAPATCH_RELEASES="file://$temporary/web-latest" DIAPATCH_EXPANDED_ASSETS="file://$temporary/expanded" \
+    DIAPATCH_COMPARE="file://$temporary/patch-compare" DIAPATCH_COMMIT="$newer" "$diapatch" self-update)
+case $web_message in *"older than the source build 1111111 "*) echo "ok   web self-update names the reason" ;;
+    *) echo "FAIL web self-update said: $web_message" >&2; failures=$((failures + 1)) ;; esac
+
 dia() {
     DIAPATCH_HOME="$temporary/dia-home" DIAPATCH_CACHE="$temporary/dia-cache" DIAPATCH_APP="$temporary/none.app" \
         DIAPATCH_FEED="file://$temporary/dia.xml" DIAPATCH_RELEASES="file://$temporary/release.json" "$diapatch" "$@"

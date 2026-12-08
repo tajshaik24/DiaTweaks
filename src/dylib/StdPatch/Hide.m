@@ -105,11 +105,17 @@ static DPPatch *DPActiveHider(NSView *view) {
     return hider && hider->on ? hider : NULL;
 }
 
+static _Thread_local __unsafe_unretained NSView *DPSettingHidden;
+
 static void DPHidden_setHidden(NSView *self, SEL _cmd, BOOL hidden) {
+    if (DPSettingHidden == self) return DPCallOriginal(DPHidden_setHidden, self, hidden);
     BOOL suppress = !hidden && DPAnyHidesOn() && DPActiveHider(self);
     if (suppress) [DPSuppressed addObject:self];
     else [DPSuppressed removeObject:self];
+    NSView *outer = DPSettingHidden;
+    DPSettingHidden = self;
     DPCallOriginal(DPHidden_setHidden, self, hidden || suppress);
+    DPSettingHidden = outer;
 }
 
 // Before the window shows, Dia only hides views that report visible, so lie to Dia's code then.

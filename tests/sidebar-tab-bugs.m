@@ -346,6 +346,7 @@ static void TestKeepFoldersOpen(void) {
 }
 
 static int gDragEnteredCalls, gDragUpdatedCalls, gDragExitedCalls;
+static NSPoint gLastDragLocation;
 @interface DPFakeSpace : NSObject
 @property (copy) NSString *spaceID;
 @end
@@ -360,8 +361,8 @@ static int gDragEnteredCalls, gDragUpdatedCalls, gDragExitedCalls;
 @implementation _TtC7TabList11TabListView
 - (id)safeSwiftValueForKey:(NSString *)key { return self.space; }
 - (void)scrollViewDidScroll { self.scrolled++; }
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { gDragEnteredCalls++; return NSDragOperationMove; }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { gDragUpdatedCalls++; return NSDragOperationMove; }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { gDragEnteredCalls++; gLastDragLocation = info.draggingLocation; return NSDragOperationMove; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { gDragUpdatedCalls++; gLastDragLocation = info.draggingLocation; return NSDragOperationMove; }
 - (void)draggingExited:(id<NSDraggingInfo>)info { gDragExitedCalls++; }
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)info { return YES; }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info { return YES; }
@@ -444,6 +445,13 @@ static NSArray<NSArray<NSNumber *> *> *gFakeHeights;
 @implementation DPFakeDrag
 @end
 
+@interface DPArcDraggingWindow : NSWindow
+@property BOOL shown;
+@end
+@implementation DPArcDraggingWindow
+- (BOOL)isVisible { return self.shown; }
+@end
+
 static void TestCollapsePinned(void) {
     DPCollapsePinned.install();
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 400) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
@@ -501,6 +509,35 @@ static void TestCollapsePinned(void) {
     [layout prepareLayout];
     NSCollectionViewLayoutAttributes *first = layout->cache[[NSIndexPath indexPathForItem:0 inSection:0]];
     Check(NSMinY(first.frame) > 0, @"CollapsePinned: on moves Dia's cached rows under the Pinned line");
+    @autoreleasepool {
+        DPArcDraggingWindow *dragWindow = [[DPArcDraggingWindow alloc] initWithContentRect:NSMakeRect(0, 0, 220, 300) styleMask:NSWindowStyleMaskBorderless
+                                                                                   backing:NSBackingStoreBuffered defer:YES];
+        dragWindow.releasedWhenClosed = NO;
+        dragWindow.shown = YES;
+        NSView *tab = [[NSView alloc] initWithFrame:NSMakeRect(12, 220, 180, 37)];
+        [dragWindow.contentView addSubview:tab];
+        drag.draggingLocation = [cv convertPoint:NSMakePoint(50, 90) toView:nil];
+        for (int i = 0; i < 5; i++) [(id)tabList draggingUpdated:(id)drag];
+        Check(NSEqualPoints(tab.frame.origin, NSMakePoint(12, 220)),
+              @"CollapsePinned: sidebar reorder draggingUpdated does not shake or drift ArcDraggingWindow tab (#691)");
+        NSPoint collapsedShifted = [cv convertPoint:gLastDragLocation fromView:nil];
+        Check(fabs(collapsedShifted.x - 50) < 0.01 && fabs(collapsedShifted.y - 62) < 0.01,
+              @"CollapsePinned: sidebar reorder hands TabListView the -28 pt shifted draggingLocation");
+
+        DPCompactTabRows.install();
+        gSmallRows = DPCompactTabRows.on = YES;
+        [layout prepareLayout];
+        for (int i = 0; i < 5; i++) [(id)tabList draggingUpdated:(id)drag];
+        NSPoint chainedShifted = [cv convertPoint:gLastDragLocation fromView:nil];
+        Check(NSEqualPoints(tab.frame.origin, NSMakePoint(12, 220)) && fabs(chainedShifted.y - 69) < 0.01,
+              @"CollapsePinned + CompactTabRows: chained drag proxies translate Dia Y without drifting ArcDraggingWindow tab (#691)");
+        gSmallRows = DPCompactTabRows.on = NO;
+        [layout prepareLayout];
+
+        [tab removeFromSuperview];
+        dragWindow.shown = NO;
+        [dragWindow close];
+    }
     DPCollapsePinned.on = NO;
     DPCollapsePinned.apply(&DPCollapsePinned);
     [layout prepareLayout];

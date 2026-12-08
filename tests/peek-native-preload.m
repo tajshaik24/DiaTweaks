@@ -153,10 +153,17 @@ static NSInteger gOriginalDisposition;
 // The ivars DPPeekReadHost reads, spelled as Dia's Peek host view spells them.
 @interface DPTestPeekHostView : NSView {
   @public
+#ifdef DP_TEST_DIA_161
+    NSView *$__lazy_storage_$_transitionView, *$__lazy_storage_$_cardView, *$__lazy_storage_$_contentContainerView, *$__lazy_storage_$_transitionSourceImageView;
+    NSRect expandedFrame, sourceRectInWindow;
+    CGFloat sourceCornerRadius, dismissalProgress;
+    BOOL isExpanded, isAnimating;
+#else
     NSView *transitionView, *cardView, *contentContainerView, *transitionSourceImageView;
     NSRect expandedFrame, sourceRectInWindow;
     CGFloat sourceCornerRadius, dismissalProgress;
     BOOL expanded, isAnimating;
+#endif
 }
 @end
 
@@ -176,12 +183,12 @@ typedef DPTestPeekHostView DPPeekHost;
 
 static DPPeekHost *DPMakeHost(NSWindow *window, BOOL open, BOOL animating) {
     DPPeekHost *host = [[DPPeekHost alloc] initWithFrame:window.contentView.bounds];
-    host->transitionView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
-    host->cardView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
-    host->contentContainerView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
-    host->transitionSourceImageView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+    DPTestHostTransition(host) = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+    DPTestHostCard(host) = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
+    DPTestHostContainer(host) = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
+    DPTestHostSource(host) = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
     host->expandedFrame = NSMakeRect(0, 0, 600, 400);
-    host->expanded = open;
+    DPTestHostExpanded(host) = open;
     host->isAnimating = animating;
     [window.contentView addSubview:host];
     return host;
@@ -549,7 +556,7 @@ int main(void) {
             DPPumpFor(0.15);
             CHECK(!DPPeekHasWarm() && gFactoryCreates == 0, "an open Peek keeps the next hover from warming a page");
 
-            host->expanded = NO;
+            DPTestHostExpanded(host) = NO;
             ArcWebContents *warm = nil;
             NSView *warmHost = nil;
             CHECK(DPWarmFor(gWindow, @"https://example.com/e", &warm, &warmHost), "a leftover closed Peek host still lets a hover warm a page");
