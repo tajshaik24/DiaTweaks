@@ -24,7 +24,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Compile flags: everything but the output and the sources. Link-only flags (-framework, -Wl,..., -dynamiclib)
 # do nothing while compiling, beyond a warning that is silenced.
-flags=()
+flags=()  # may stay empty: expanded as ${flags[@]+...} for bash 3.2 under set -u
 skip=no
 for arg in "$@"; do
     if [ "$skip" = yes ]; then skip=no; continue; fi
@@ -38,7 +38,7 @@ n=0
 for arg in "$@"; do
     if is_source "$arg"; then
         n=$((n + 1))
-        ccache "$real" "${flags[@]}" -Wno-unused-command-line-argument -c "$arg" -o "$tmp/$n.o"
+        ccache "$real" ${flags[@]+"${flags[@]}"} -Wno-unused-command-line-argument -c "$arg" -o "$tmp/$n.o"
         link+=("$tmp/$n.o")
     else
         link+=("$arg")
