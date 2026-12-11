@@ -185,6 +185,9 @@ static BOOL clone(NSString *from, NSString *to) {
     return copied && check(@[ @"/usr/bin/xattr", @"-cr", to ]);
 }
 
+// Dia quarantines what it writes, so Gatekeeper would refuse the unnotarized diapatch it installs.
+static BOOL unquarantine(NSString *path) { return check(@[ @"/usr/bin/xattr", @"-dr", @"com.apple.quarantine", path ]); }
+
 static int place(NSString *from, NSString *to) {
     const char *source = from.fileSystemRepresentation, *target = to.fileSystemRepresentation;
     struct stat sourceInfo, targetInfo;
@@ -499,7 +502,9 @@ static BOOL build(NSString *source) {
     BOOL ok = removeTree(work) && makeDir(gStaged.stringByDeletingLastPathComponent) && clone(source, work)
         && addLoadCommand([contents stringByAppendingPathComponent:[@"MacOS" stringByAppendingPathComponent:executable]], dylib)
         && configureInfo(work) && removeTree([contents stringByAppendingPathComponent:@"embedded.provisionprofile"])
-        && noteIcon(DPPrepareIcons(work, gApp, gHome)) && noteIcon(DPPrepareBriefLanguage(work, gHome)) && sign(work) && moveBundle(work, gStaged) && (DPForgetApp(gStaged), YES)
+        && noteIcon(DPPrepareIcons(work, gApp, gHome)) && noteIcon(DPPrepareBriefLanguage(work, gHome)) && sign(work)
+        // Under Dia, what this patches and codesign rewrites is quarantined again, so Gatekeeper would block the patched Dia.
+        && unquarantine(work) && moveBundle(work, gStaged) && (DPForgetApp(gStaged), YES)
         && ([stagedID() writeToFile:gReady atomically:YES encoding:NSUTF8StringEncoding error:NULL] || fail(@"cannot write %@", gReady));
     if (!ok) removeTree(work);
     return ok;
@@ -869,8 +874,6 @@ static BOOL tweaksDiffer(NSDictionary *latest) {
 
 static BOOL tweaksAvailable(NSDictionary *latest) { return tweaksDiffer(latest) && !sourceNotOlder(latest); }
 
-// Dia quarantines what it writes, so Gatekeeper would refuse the unnotarized diapatch it installs.
-static BOOL unquarantine(NSString *path) { return check(@[ @"/usr/bin/xattr", @"-dr", @"com.apple.quarantine", path ]); }
 
 static BOOL stageTweaks(void) {
     NSString *problem, *output;
