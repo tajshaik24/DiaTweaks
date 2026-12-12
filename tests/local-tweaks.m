@@ -376,8 +376,8 @@ int main(int argc, const char *argv[]) {
         DPLoadPatches();
         DPPatch *tweak = DPPatchNamed(@"myTweak");
         expect(tweak != NULL, @"a single .m tweak loads");
-        // 112 of upstream's, four of the fork's (uBlock Origin, Dark Mode for Websites, Hide Pinned Tabs in Tab Bar, Hide Profile Name), one local.
-        expect(DPPatchCount == 117, @"the table holds the 116 official tweaks and the local one");
+        // 112 of upstream's, five of the fork's (uBlock Origin, Dark Mode for Websites, Hide Pinned Tabs in Tab Bar, Hide Profile Name, Let Command-Line Tools Control Dia), one local.
+        expect(DPPatchCount == 118, @"the table holds the 117 official tweaks and the local one");
         expect(DPIsLocalPatch(tweak), @"the tweak is marked local");
         expectEqual(tweak->section, @"Local", @"a local tweak defaults to the Local section");
         expectEqual(tweak->tint, @"systemOrangeColor", @"a local tweak defaults to the orange tint");

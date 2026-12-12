@@ -44,6 +44,10 @@ from the original, and the fork adds these on top:
 - **Visible updates** — Software Update shows the step and "12.3 MB of 48.0 MB" while it downloads, and a small
   window follows the install while Dia is closed, with Open Log if it fails. `diatweaks update` and `install.sh`
   print each step, with a percentage for downloads.
+- **Browser control from the command line** — `diatweaks browser` lists, opens, reads and scripts your Dia tabs, for
+  scripts and coding agents, and `diatweaks browser skills install` teaches Claude Code how to use it. It stays off
+  until you switch on **Let Command-Line Tools Control Dia** under **App** in Settings; see
+  [Let Command-Line Tools Control Dia](https://github.com/tajshaik24/DiaTweaks/wiki/Let-Command-Line-Tools-Control-Dia).
 - **Fixes** — Google Meet calls no longer reload when ⌘T opens the command bar, Dia no longer stacks two command
   bars in a window or crashes on a stale one, it no longer aborts building its menus, Hide New Tab Logo works on
   Dia 1.58, and updates set to install on quit really do.

@@ -1,3 +1,4 @@
+mod browser;
 mod child;
 mod config;
 mod dia;
@@ -106,6 +107,8 @@ enum Command {
         #[command(subcommand)]
         command: Option<LocalCommand>,
     },
+    /// Let scripts and coding agents list, open, read and script Dia's tabs
+    Browser(browser::BrowserArgs),
     #[command(hide = true)]
     Add {
         #[arg(value_name = "PATH")]
@@ -174,6 +177,15 @@ fn main() -> ExitCode {
         let _ = Cli::command().write_help(&mut io::stderr());
         return ExitCode::from(2);
     }
+    if let Some(Command::Browser(args)) = cli.command {
+        return match Env::load() {
+            Ok(env) => browser::main(&env, args),
+            Err(err) => {
+                eprintln!("{err:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if !prints_plainly(&cli.command) && ui.interactive {
         ui.intro();
     }
@@ -230,6 +242,7 @@ fn run(command: Option<Command>, ui: &Ui) -> Result<()> {
         Command::Update => update::run(&env, ui),
         Command::UpdateDia => update_dia::run(&env, ui),
         Command::Restore { purge } => restore::run(&env, ui, purge),
+        Command::Browser(_) => unreachable!("handled in main"),
         Command::Add { path } => local::add(&env, ui, &path),
         Command::Install { names } => local::install_unless_built_in(&env, ui, &names),
         Command::Local { command } => match command.unwrap_or(LocalCommand::List) {

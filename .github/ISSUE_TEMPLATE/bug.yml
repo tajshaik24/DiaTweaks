@@ -111,6 +111,7 @@ body:
         - Local Tweaks
         - Skip Account
         - Launch Flags
+        - Let Command-Line Tools Control Dia
         - Dock Click Shows Existing Window
         - Allow 1Password
         - Allow Bitwarden

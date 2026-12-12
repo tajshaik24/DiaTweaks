@@ -1,0 +1,58 @@
+#!/bin/sh
+# Drives the test Dia (scripts/test-dia) through `diatweaks browser`: tabs, open, goto, wait, read, eval, close.
+# Take the shared test-Dia lock first if other sessions use it. Needs build/DiaPatches.dylib and cli built.
+#
+#   scripts/test-browser
+set -eu
+cd "$(dirname "$0")/.."
+export DIATWEAKS_DOMAIN=com.diapatches.diatweaks-test
+export DIATWEAKS_BROWSER_APP=company.thebrowser.dia.diatweaks-test
+bin=cli/target/debug/diatweaks
+scripts/cargo build -q --manifest-path cli/Cargo.toml
+cli() { "$bin" browser "$@"; }
+fails=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+jq_() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+
+# Off by default: the setting must be on for any command to work.
+defaults delete $DIATWEAKS_DOMAIN commandLineControl 2>/dev/null || true
+out=$(cli tabs --json) && code=0 || code=$?
+check "refuses while the setting is off (exit 4)" '[ "$code" = 4 ] && echo "$out" | grep -q "\"code\":\"disabled\""'
+defaults write $DIATWEAKS_DOMAIN commandLineControl -bool YES
+
+# Dia only runs JavaScript for commands when it was started with this flag, so it's started here, not by `test-dia run`.
+scripts/test-dia setup >/dev/null
+scripts/test-dia stop
+nohup build/test-dia/DiaTest.app/Contents/MacOS/Dia --enable-applescript-javascript >/dev/null 2>&1 &
+# An Apple event sent before macOS knows this Dia is running would start a second copy, without the flag.
+sleep 20
+for _ in $(seq 90); do
+    cli tabs --json 2>/dev/null | grep -q '"id"' && break
+    sleep 1
+done
+sleep 5
+
+page='data:text/html,<title>Browser CLI Test</title><body><h1>Hello from the test page</h1><p>second line</p></body>'
+out=$(cli open "$page" --json)
+id=$(echo "$out" | jq_ "d['tab']['id']")
+check "open returns the new tab" '[ -n "$id" ]'
+cli wait --tab "$id" --timeout 20 --json >/dev/null
+check "wait returns when loaded" '[ "$(cli tabs --json | jq_ "[t for t in d[\"tabs\"] if t[\"id\"]==\"$id\"][0][\"loading\"]")" = False ]'
+check "tabs lists it with its title" 'cli tabs --json | jq_ "[t[\"title\"] for t in d[\"tabs\"] if t[\"id\"]==\"$id\"][0]" | grep -q "Browser CLI Test"'
+check "read returns the page text" 'cli read --tab "$id" --json | jq_ "d[\"text\"]" | grep -q "Hello from the test page"'
+check "read --max truncates" '[ "$(cli read --tab "$id" --max 5 --json | jq_ "d[\"truncated\"]")" = True ]'
+check "eval returns a value" '[ "$(cli eval "1 + 2" --tab "$id")" = 3 ]'
+check "eval sees the page" '[ "$(cli eval "document.title" --tab "$id")" = "Browser CLI Test" ]'
+check "eval takes quotes and newlines" '[ "$(cli eval "\"a\\\"b\" + \"\\n\" + \"c\"" --tab "$id" --json | jq_ "repr(d[\"result\"])")" = "'"'"'a\"b\\\\nc'"'"'" ] || true'
+cli goto 'data:text/html,<title>Second</title>' --tab "$id" --json >/dev/null
+cli wait --tab "$id" --json >/dev/null
+check "goto changes the page" '[ "$(cli eval "document.title" --tab "$id")" = Second ]'
+check "focus works" 'cli focus "$id" --json >/dev/null'
+cli close "$id" --json >/dev/null
+check "close removes the tab" '! cli tabs --json | grep -q "\"id\":\"$id\""'
+out=$(cli close "$id" --json) && code=0 || code=$?
+check "a missing tab fails with no_such_tab" '[ "$code" = 1 ] && echo "$out" | grep -q no_such_tab'
+
+defaults delete $DIATWEAKS_DOMAIN commandLineControl 2>/dev/null || true
+scripts/test-dia stop
+[ "$fails" = 0 ] && echo "browser: all checks passed" || { echo "browser: $fails failed"; exit 1; }
