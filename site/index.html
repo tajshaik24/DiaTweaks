@@ -19,8 +19,8 @@
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 main { max-width: 680px; margin: 0 auto; padding: 36px 24px 24px; }
 a { color: var(--accent); }
-header { display: flex; gap: 20px; align-items: center; }
-header img { width: 80px; height: 80px; flex: none; }
+header { display: flex; gap: 20px; align-items: flex-start; }
+header img { width: 80px; height: 80px; flex: none; margin-top: -2px; }
 h1 { margin: 0; font-size: 30px; line-height: 1.15; }
 .tagline { margin: 4px 0 0; color: var(--muted); }
 .install { margin-top: 28px; }
@@ -43,11 +43,10 @@ nav { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 6px 20px; }
 footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 @media (max-width: 560px) {
   main { padding-top: 24px; }
-  header img { width: 56px; height: 56px; }
+  header img { width: 56px; height: 56px; margin-top: 0; }
   h1 { font-size: 24px; }
   .cols { grid-template-columns: 1fr; gap: 20px; }
   .command { flex-direction: column; }
-  .command code { white-space: normal; word-break: break-all; }
   button { padding: 10px 18px; }
 }
 </style>
