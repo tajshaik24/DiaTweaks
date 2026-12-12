@@ -220,19 +220,24 @@ pub fn resolve_app_id(flag: Option<String>, from_env: Option<String>) -> Result<
     Ok(id)
 }
 
-/// A bundle ID is the one value that goes into the script's source, so only the characters bundle IDs use pass.
+/// The app is the one value that goes into the script's source, so only what a bundle ID or an .app path can
+/// hold gets through, and never a quote, a backslash or a control character.
 pub fn valid_app_id(id: &str) -> Result<(), Failure> {
-    let ok = !id.is_empty()
+    let bundle_id = !id.is_empty()
         && id.len() <= 255
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_');
-    if ok {
+    let app_path = id.starts_with('/')
+        && id.ends_with(".app")
+        && id.len() <= 1024
+        && id.chars().all(|c| !c.is_control() && c != '"' && c != '\\');
+    if bundle_id || app_path {
         Ok(())
     } else {
         fail(
             "usage",
-            format!("{id:?} isn't a bundle ID. Use something like company.thebrowser.dia."),
+            format!("{id:?} isn't a bundle ID or the path of an app. Use something like company.thebrowser.dia."),
         )
     }
 }
@@ -279,9 +284,9 @@ on run argv
 	set fs to character id 31
 	set rs to character id 30
 	if item 4 of argv is "check" then
-		if not (application id "APP_ID" is running) then error "Dia isn't running." number 9001
+		if not (APP_REF is running) then error "Dia isn't running." number 9001
 	end if
-	tell application id "APP_ID"
+	tell APP_REF
 		if cmd is "tabs" then
 			set out to ""
 			repeat with w in windows
@@ -326,7 +331,7 @@ on run argv
 end run
 
 on pickWindow(wid)
-	tell application id "APP_ID"
+	tell APP_REF
 		if wid is "" then return window 1
 		repeat with w in windows
 			if (id of w) is wid then return w
@@ -336,7 +341,7 @@ on pickWindow(wid)
 end pickWindow
 
 on pickTab(tid)
-	tell application id "APP_ID"
+	tell APP_REF
 		if (count of windows) is 0 then error "Dia has no open window." number 9003
 		if tid is "" then return active tab of window 1
 		repeat with w in windows
@@ -349,7 +354,7 @@ on pickTab(tid)
 end pickTab
 
 on windowOf(t)
-	tell application id "APP_ID"
+	tell APP_REF
 		repeat with w in windows
 			repeat with x in tabs of w
 				if (id of x) is (id of t) then return id of w
@@ -361,7 +366,7 @@ end windowOf
 
 on describe(t, wid, owner)
 	set fs to character id 31
-	tell application id "APP_ID"
+	tell APP_REF
 		set tid to id of t
 		set pname to ""
 		repeat with o in owner
@@ -376,8 +381,17 @@ on describe(t, wid, owner)
 end describe
 "#;
 
-fn script_source(app_id: &str) -> String {
-    SCRIPT.replace("APP_ID", app_id)
+/// How the script names the app: by bundle ID, or by the path of an .app when that is what was given.
+fn app_reference(app: &str) -> String {
+    if app.starts_with('/') {
+        format!("application \"{app}\"")
+    } else {
+        format!("application id \"{app}\"")
+    }
+}
+
+fn script_source(app: &str) -> String {
+    SCRIPT.replace("APP_REF", &app_reference(app))
 }
 
 impl Dia {
@@ -486,8 +500,7 @@ pub fn classify(stderr: &str, app_id: &str) -> Failure {
         Some(-600 | -609) => Failure::new("not_running", format!("Dia ({app_id}) isn't running. Open it and try again.")),
         _ if text.contains("--enable-applescript-javascript") || text.contains("JavaScript execution via AppleScript") => Failure::new(
             "javascript_disabled",
-            "Dia won't read pages or run JavaScript for commands unless it was started with --enable-applescript-javascript. \
-             Quit Dia, then start it with: open -a Dia --args --enable-applescript-javascript",
+            "Restart Dia to finish turning on Let Command-Line Tools Control Dia.",
         ),
         _ => Failure::new("failed", detail),
     }

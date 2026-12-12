@@ -15,6 +15,7 @@ __attribute__((constructor)) static void DPInit(void) {
     if (DPIsChildProcess()) return;
     // Anything else that links the dylib, like a test binary, would otherwise patch itself against the real DiaPatches folder.
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"company.thebrowser.dia"] && !getenv("DIAPATCH_FORCE_INIT")) return;
+    DPRestartWithScriptingFlag();
     DPBeginLaunch();
     if (DPSafeMode == 2) return;
     DPMigrateSettings(DPSettingsDefaults());

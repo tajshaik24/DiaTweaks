@@ -9,7 +9,7 @@ description: Read and drive the user's Dia browser tabs from the command line wi
 
 ## Before you start
 
-The user has to turn on "Let Command-Line Tools Control Dia" in Dia → Settings → Patches (under App), or run `diatweaks enable commandLineControl`. Until then every command fails with code `disabled` and exit status 4. `read` and `eval` also need Dia to have been started with `--enable-applescript-javascript`; otherwise they fail with `javascript_disabled`. Tell the user to quit Dia and run `open -a Dia --args --enable-applescript-javascript`. The other commands don't need it.
+The user has to turn on "Let Command-Line Tools Control Dia" in Dia → Settings → Patches (under App), or run `diatweaks enable commandLineControl`. Until then every command fails with code `disabled` and exit status 4. `read` and `eval` need Dia to have been restarted after the setting was turned on; until then they fail with `javascript_disabled`. Ask the user to restart Dia.
 
 The first time a tool controls Dia, macOS asks whether the terminal app may control Dia; the user has to allow it.
 
@@ -54,5 +54,5 @@ Failure prints `{"error": {"code": "...", "message": "..."}}` and exits non-zero
 - `disabled`: ask the user to turn on "Let Command-Line Tools Control Dia" in Dia → Settings → Patches (under App).
 - `automation_denied`: ask the user to allow their terminal app under System Settings > Privacy & Security > Automation.
 - `sandboxed`: this process can't send commands to Dia. Run it outside the sandbox.
-- `javascript_disabled`: ask the user to quit Dia and start it with `open -a Dia --args --enable-applescript-javascript`.
+- `javascript_disabled`: ask the user to restart Dia, which finishes turning on the setting.
 - `not_running`: ask the user to open Dia.

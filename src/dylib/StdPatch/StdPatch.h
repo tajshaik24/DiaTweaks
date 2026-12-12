@@ -235,6 +235,8 @@ void DPAddLaunchFlag(NSString *flag);
 void DPDropExtension(NSString *folder);
 void DPDropLaunchFlag(NSString *flag);
 void DPDropStaleLaunchFlags(void);
+// Starts Dia again with --enable-applescript-javascript when Let Command-Line Tools Control Dia is on and the flag is missing.
+void DPRestartWithScriptingFlag(void);
 
 void DPOnLaunch(void (^block)(void));
 void DPOnQuit(void (^block)(void));

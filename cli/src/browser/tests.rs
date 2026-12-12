@@ -131,13 +131,19 @@ fn app_ids_can_not_carry_script_source() {
         assert!(resolve_app_id(Some(bad.into()), None).is_err(), "{bad:?}");
     }
     assert!(valid_app_id("company.thebrowser.dia.diatweaks-test").is_ok());
+    assert!(valid_app_id("/Users/me/My Apps/Dia Test.app").is_ok());
 }
 
 #[test]
 fn the_script_has_the_app_id_and_nothing_else_from_the_caller() {
     let source = script_source("company.thebrowser.dia.diatweaks-test");
-    assert!(!source.contains("APP_ID"));
+    assert!(!source.contains("APP_ID") && !source.contains("APP_REF"));
     assert!(source.contains("application id \"company.thebrowser.dia.diatweaks-test\""));
+    let by_path = script_source("/tmp/My Apps/Dia Test.app");
+    assert!(
+        by_path.contains("application \"/tmp/My Apps/Dia Test.app\"")
+            && !by_path.contains("application id \"/tmp")
+    );
     // Values reach the script as `argv`, never as text in it.
     assert!(
         source.contains("item 2 of argv")
@@ -402,13 +408,14 @@ fn javascript_results_are_decoded_from_json() {
 }
 
 #[test]
-fn the_javascript_flag_error_says_how_to_start_dia() {
+fn the_javascript_flag_error_says_to_restart_dia() {
     let failure = classify(
         "execution error: Dia got an error: JavaScript execution via AppleScript requires the --enable-applescript-javascript launch flag. (-10006)",
         DEFAULT_APP_ID,
     );
     assert_eq!(failure.code, "javascript_disabled");
-    assert!(failure
-        .message
-        .contains("open -a Dia --args --enable-applescript-javascript"));
+    assert_eq!(
+        failure.message,
+        "Restart Dia to finish turning on Let Command-Line Tools Control Dia."
+    );
 }

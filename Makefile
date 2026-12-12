@@ -791,3 +791,9 @@ check-dark-mode-for-websites: build/dark-mode-for-websites
 
 check: check-dark-mode-for-websites
 .PHONY: check-dark-mode-for-websites
+
+# Drives the isolated test Dia through `diatweaks browser`. Not part of `make check`: it starts a Dia, so take the
+# shared test-Dia lock first if other sessions use it.
+test-browser: build/DiaPatches.dylib build/diapatch
+	scripts/test-browser
+.PHONY: test-browser

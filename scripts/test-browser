@@ -1,12 +1,13 @@
 #!/bin/sh
 # Drives the test Dia (scripts/test-dia) through `diatweaks browser`: tabs, open, goto, wait, read, eval, close.
-# Take the shared test-Dia lock first if other sessions use it. Needs build/DiaPatches.dylib and cli built.
+# Take the shared test-Dia lock first if other sessions use it (make test-browser does not). Needs build/DiaPatches.dylib and cli built.
 #
 #   scripts/test-browser
 set -eu
 cd "$(dirname "$0")/.."
 export DIATWEAKS_DOMAIN=com.diapatches.diatweaks-test
-export DIATWEAKS_BROWSER_APP=company.thebrowser.dia.diatweaks-test
+# Addressed by path, so another session's test Dia (same bundle ID) can't receive these commands.
+export DIATWEAKS_BROWSER_APP=$PWD/build/test-dia/DiaTest.app
 bin=cli/target/debug/diatweaks
 scripts/cargo build -q --manifest-path cli/Cargo.toml
 cli() { "$bin" browser "$@"; }
@@ -20,17 +21,22 @@ out=$(cli tabs --json) && code=0 || code=$?
 check "refuses while the setting is off (exit 4)" '[ "$code" = 4 ] && echo "$out" | grep -q "\"code\":\"disabled\""'
 defaults write $DIATWEAKS_DOMAIN commandLineControl -bool YES
 
-# Dia only runs JavaScript for commands when it was started with this flag, so it's started here, not by `test-dia run`.
+if pgrep -f "^$DIATWEAKS_BROWSER_APP/Contents/MacOS/Dia-real" >/dev/null; then
+    echo "this checkout's test Dia is already running; run scripts/test-dia stop first" >&2
+    exit 1
+fi
+flaglog=$PWD/build/test-dia/flag.log
+rm -f "$flaglog"
 scripts/test-dia setup >/dev/null
-scripts/test-dia stop
-nohup build/test-dia/DiaTest.app/Contents/MacOS/Dia --enable-applescript-javascript >/dev/null 2>&1 &
-# An Apple event sent before macOS knows this Dia is running would start a second copy, without the flag.
+scripts/test-dia run "DIATWEAKS_DOMAIN=$DIATWEAKS_DOMAIN" "DIAPATCH_FLAG_LOG=$flaglog"
+# An Apple event sent before macOS knows this Dia is running would start a second copy.
 sleep 20
 for _ in $(seq 90); do
     cli tabs --json 2>/dev/null | grep -q '"id"' && break
     sleep 1
 done
-sleep 5
+sleep 3
+check "the setting adds the launch flag" 'grep -q "adds the flag" "$flaglog"'
 
 page='data:text/html,<title>Browser CLI Test</title><body><h1>Hello from the test page</h1><p>second line</p></body>'
 out=$(cli open "$page" --json)
@@ -43,7 +49,12 @@ check "read returns the page text" 'cli read --tab "$id" --json | jq_ "d[\"text\
 check "read --max truncates" '[ "$(cli read --tab "$id" --max 5 --json | jq_ "d[\"truncated\"]")" = True ]'
 check "eval returns a value" '[ "$(cli eval "1 + 2" --tab "$id")" = 3 ]'
 check "eval sees the page" '[ "$(cli eval "document.title" --tab "$id")" = "Browser CLI Test" ]'
-check "eval takes quotes and newlines" '[ "$(cli eval "\"a\\\"b\" + \"\\n\" + \"c\"" --tab "$id" --json | jq_ "repr(d[\"result\"])")" = "'"'"'a\"b\\\\nc'"'"'" ] || true'
+js='"a\"b" + "\n" + "c" + "é日本"'
+want=$(printf 'a"b\nc%s' 'é日本')
+check "eval takes quotes, newlines and unicode" '[ "$(cli eval "$js" --tab "$id")" = "$want" ]'
+if [ -n "${TRANSCRIPT:-}" ]; then
+    cli read --tab "$id" --json; cli eval "document.title" --tab "$id" --json; cli eval "({n: 1+2, s: \"x\"})" --tab "$id" --json; cli tabs
+fi
 cli goto 'data:text/html,<title>Second</title>' --tab "$id" --json >/dev/null
 cli wait --tab "$id" --json >/dev/null
 check "goto changes the page" '[ "$(cli eval "document.title" --tab "$id")" = Second ]'
