@@ -2,6 +2,7 @@
 #import "Updates/Updates.h"
 #import <crt_externs.h>
 #import <mach-o/dyld.h>
+#import <dlfcn.h>
 #import <unistd.h>
 
 extern DPPatch DPCommandLineControl;
@@ -24,18 +25,43 @@ static void DPLogCommandLineControl(NSString *line) {
     fclose(file);
 }
 
+static NSString *const DPRestartedKey = @"DIAPATCH_RESTARTED_WITH_FLAG";
+
+// Why Dia shouldn't be started again with the flag, or nil when it should. `folder` holds the saved pause and
+// safe-mode state that DPBeginLaunch reads. It's read here instead of calling DPBeginLaunch, because that would count
+// this process as a launch of its own, and the process started again would count as a second, quick one.
+NSString *DPScriptingRestartBlocker(NSString *folder, NSArray<NSString *> *args, BOOL settingOn, BOOL alreadyRestarted) {
+    if (!settingOn) return @"the setting is off";
+    if ([args containsObject:DPScriptingFlag]) return @"Dia already has the flag";
+    if (alreadyRestarted) return @"Dia was already started again once";
+    if ([NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:@"paused"]]) return @"DiaTweaks is paused";
+    NSDictionary *state = [NSDictionary dictionaryWithContentsOfFile:[folder stringByAppendingPathComponent:@"safe-mode.plist"]];
+    if ([state[@"level"] isKindOfClass:NSNumber.class] && [state[@"level"] integerValue] > 0) return @"Dia is starting in safe mode";
+    return nil;
+}
+
 void DPRestartWithScriptingFlag(void) {
-    if (![DPSettingsDefaults() boolForKey:@"commandLineControl"]) return;
+    BOOL on = [DPSettingsDefaults() boolForKey:@"commandLineControl"];
+    if (!on) return;
+    Dl_info info = { 0 };
+    if (!dladdr((const void *)DPRestartWithScriptingFlag, &info) || !info.dli_fname) return;
+    NSString *folder = @(info.dli_fname).stringByDeletingLastPathComponent;
     int argc = *_NSGetArgc();
     char **argv = *_NSGetArgv();
-    for (int i = 0; i < argc; i++)
-        if (!strcmp(argv[i], DPScriptingFlag.UTF8String)) return;
+    NSMutableArray<NSString *> *args = [NSMutableArray array];
+    for (int i = 0; i < argc; i++) [args addObject:@(argv[i])];
+    NSString *blocker = DPScriptingRestartBlocker(folder, args, on, getenv(DPRestartedKey.UTF8String) != NULL);
+    if (blocker) {
+        DPLogCommandLineControl([@"doesn't start Dia again: " stringByAppendingString:blocker]);
+        return;
+    }
     char path[4096];
     uint32_t size = sizeof(path);
     if (_NSGetExecutablePath(path, &size) != 0) return;
     char **extended = calloc((size_t)argc + 2, sizeof(char *));
     memcpy(extended, argv, (size_t)argc * sizeof(char *));
     extended[argc] = (char *)DPScriptingFlag.UTF8String;
+    setenv(DPRestartedKey.UTF8String, "1", 1);
     DPLogCommandLineControl(@"starts Dia again with the flag");
     execv(path, extended);
     DPLogCommandLineControl(@"couldn't start Dia again");  // execv only returns on failure; Dia carries on without the flag

@@ -792,6 +792,15 @@ check-dark-mode-for-websites: build/dark-mode-for-websites
 check: check-dark-mode-for-websites
 .PHONY: check-dark-mode-for-websites
 
+build/command-line-control: tests/command-line-control.m src/dylib/StdPatch/Extensions.m src/dylib/Patches/CommandLineControl/CommandLineControl.m $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
+	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/command-line-control.m $(S_HOOK) $(S_VIEWS)
+
+check-command-line-control: build/command-line-control
+	build/command-line-control
+
+check: check-command-line-control
+.PHONY: check-command-line-control
+
 # Drives the isolated test Dia through `diatweaks browser`. Not part of `make check`: it starts a Dia, so take the
 # shared test-Dia lock first if other sessions use it.
 test-browser: build/DiaPatches.dylib build/diapatch
