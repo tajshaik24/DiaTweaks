@@ -283,9 +283,10 @@ NSView *DPTabShowing(NSWindow *window, NSString *pageID, BOOL anyWindow) {
     return exact ?: selected;
 }
 
-const char *DPPeekHostViewName(void) { return objc_getClass(DPDiaPeekHostView160) ? DPDiaPeekHostView160 : DPDiaPeekHostView; }
+// Superview walks ask on every level, and on Dia before 1.60 the 1.60 name is missing, which objc_getClass looks for slowly each time.
+const char *DPPeekHostViewName(void) { return DPClassNamed(DPDiaPeekHostView160) ? DPDiaPeekHostView160 : DPDiaPeekHostView; }
 
-const char *DPPeekViewControllerName(void) { return objc_getClass(DPDiaPeekViewController160) ? DPDiaPeekViewController160 : DPDiaPeekViewController; }
+const char *DPPeekViewControllerName(void) { return DPClassNamed(DPDiaPeekViewController160) ? DPDiaPeekViewController160 : DPDiaPeekViewController; }
 
 static char DPPinnedRowKey;
 
