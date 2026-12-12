@@ -37,6 +37,8 @@ from the original, and the fork adds these on top:
   takes pinned tabs out of the tab bar, and [Hide Profile Name](https://github.com/tajshaik24/DiaTweaks/wiki/Hide-Profile-Name)
   shows only the profile dots beside the window buttons. Once that box is empty it goes, and your tabs move up
   beside the window buttons.
+- **Dark Mode for Websites** — [draws light websites dark](https://github.com/tajshaik24/DiaTweaks/wiki/Dark-Mode-for-Websites)
+  with Chromium's own dark mode for pages, whatever Dia's appearance. Under **Page** in Settings; it takes a relaunch.
 - **Fixes** — Google Meet calls no longer reload when ⌘T opens the command bar, Dia no longer stacks two command
   bars in a window or crashes on a stale one, it no longer aborts building its menus, Hide New Tab Logo works on
   Dia 1.58, and updates set to install on quit really do.

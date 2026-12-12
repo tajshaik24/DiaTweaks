@@ -42,6 +42,7 @@ s = open('_Sidebar.md').read()
 s = put(s, '[All tweaks](Home)\n', '\n[How this fork differs](Differences-from-the-Original)\n', before=False)
 s = put(s, '- **Profiles**\n', '- **Horizontal Tabs**\n  - [Hide Pinned Tabs](Hide-Pinned-Tabs)\n  - [Hide Profile Name](Hide-Profile-Name)\n', before=True)
 s = put(s, '- **Help**\n', '- **Privacy**\n  - [uBlock Origin](uBlock-Origin)\n', before=True)
+s = put(s, '- **Toolbar**\n', '  - [Dark Mode for Websites](Dark-Mode-for-Websites)\n', before=True)
 open('_Sidebar.md', 'w').write(s)
 
 h = open('Home.md').read()
@@ -54,6 +55,13 @@ h = put(h, '## Profiles\n', '## Horizontal Tabs\n\n<table>\n' + head + '\n'
     + row('hideProfileName', 'Hide-Profile-Name', 'Hide Profile Name', 'Shows only the profile dots beside the window buttons, without the name') + '\n</table>\n\n', before=True)
 h = put(h, '## Adding a tweak\n', '## Privacy\n\n<table>\n' + head + '\n'
     + row('uBlockOrigin', 'uBlock-Origin', 'uBlock Origin', 'Blocks ads and trackers with the full uBlock Origin, which Dia’s Chromium no longer allows') + '\n</table>\n\n', before=True)
+# Dark Mode for Websites joins the end of the original's Page table.
+dark = row('darkModeForWebsites', 'Dark-Mode-for-Websites', 'Dark Mode for Websites', 'Draws light websites dark, whatever Dia’s appearance')
+if dark not in h:
+    page = h.find('## Page\n')
+    end = h.find('</table>', page)
+    if page < 0 or end < 0: raise SystemExit("can't place Dark Mode for Websites: no Page table")
+    h = h[:end] + dark + '\n' + h[end:]
 open('Home.md', 'w').write(h)
 EOF
 }
