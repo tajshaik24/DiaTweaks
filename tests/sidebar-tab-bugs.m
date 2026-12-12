@@ -9,6 +9,7 @@
 extern DPPatch DPHideSleepingTabs, DPCollapsePinned, DPHideTabGroupBackground, DPUndoCloseTab, DPSavePageAs;
 extern DPPatch DPProfileEmoji, DPProfileEmojiCurrentOnly, DPKeepFoldersOpen, DPUnloadTab, DPCompactSidebarHeader, DPCompactTabRows, DPTidyTabs;
 DPPatch DPCommandBar;
+NSNotificationName const DPPatchesDidChangeNotification = @"DPPatchesDidChange";
 
 static NSString *DPTestSuiteName(void) {
     static NSString *suite;

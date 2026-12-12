@@ -19,6 +19,7 @@ BOOL DPTesting = YES;
 
 extern DPPatch DPWindowMaterial, DPTranslucentSidebar, DPCollapsePinned, DPHideTabGroupBackground;
 extern DPPatch DPProfileEmoji, DPProfileEmojiCurrentOnly, DPCompactTabRows, DPCompactWithChat;
+NSNotificationName const DPPatchesDidChangeNotification = @"DPPatchesDidChange";
 
 static NSString *DPTestSuiteName(void) {
     return [NSString stringWithFormat:@"com.diapatches.view-reuse-layout.%d", getpid()];
