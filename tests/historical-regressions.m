@@ -445,18 +445,18 @@ static void TestLittleDiaOverAndStackRestore(void) {
     DPLittleDia.on = NO;
     CHECK(!DPLittleDiaIsOver(mainWin), "DPLittleDiaIsOver immediately returns NO when Little Dia is off/paused");
     DPUncoverAllLittleDia();
-    DPPumpUntil(^BOOL { return fabs(bar.alphaValue - 1.0) < 0.01; });
-    CHECK(fabs(bar.alphaValue - 1.0) < 0.01, "DPUncoverAllLittleDia restores main window toolbar alpha to 1 on off/pause");
+    // The fade's target, not its progress: AppKit advances it with the display, which may be asleep on a test machine.
+    CHECK(fabs(bar.animator.alphaValue - 1.0) < 0.01, "DPUncoverAllLittleDia restores main window toolbar alpha to 1 on off/pause");
 
     DPLittleDia.on = YES;
     DPPutLittleDiaOver(little, mainWin);
-    DPPumpUntil(^BOOL { return bar.alphaValue < 0.05; });
-    CHECK(bar.alphaValue < 0.05, "toolbar faded to 0 under Little Dia");
+    DPPumpUntil(^BOOL { return bar.animator.alphaValue < 0.05; });
+    CHECK(bar.animator.alphaValue < 0.05, "toolbar faded to 0 under Little Dia");
     little.fakeMiniaturized = YES;
     CHECK(!DPLittleDiaIsOver(mainWin), "miniaturized Little Dia is not considered over main window");
     [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillMiniaturizeNotification object:little];
-    DPPumpUntil(^BOOL { return fabs(bar.alphaValue - 1.0) < 0.01; });
-    CHECK(fabs(bar.alphaValue - 1.0) < 0.01, "miniaturizing Little Dia restores covered window toolbar alpha to 1");
+    DPPumpUntil(^BOOL { return fabs(bar.animator.alphaValue - 1.0) < 0.01; });
+    CHECK(fabs(bar.animator.alphaValue - 1.0) < 0.01, "miniaturizing Little Dia restores covered window toolbar alpha to 1");
     little.fakeMiniaturized = NO;
 
     [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationWillUnhideNotification object:NSApp];
