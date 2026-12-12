@@ -4,6 +4,7 @@
 DPPatch *const *DPPatches;
 NSUInteger DPPatchCount;
 BOOL DPTesting = YES;
+NSNotificationName const DPPatchesDidChangeNotification = @"DPPatchesDidChange";
 
 #import "Patches/HideTrialButton/HideTrialButton.m"
 #import "Patches/HideSetupSuggestions/HideSetupSuggestions.m"

@@ -3,6 +3,7 @@
 DPPatch *const *DPPatches;
 NSUInteger DPPatchCount;
 BOOL DPTesting = YES;
+NSNotificationName const DPPatchesDidChangeNotification = @"DPPatchesDidChange";
 
 void DPAddLaunchFlag(NSString *flag) {}
 void DPDropLaunchFlag(NSString *flag) {}

@@ -11,10 +11,14 @@ static NSUInteger DPHideSourceCount;
 static BOOL DPAnyHideOn;
 // Bumped when the rules themselves change, which is what makes a cached miss worth re-checking.
 static _Atomic(uint32_t) DPHidesGeneration = 1;
+// A remembered miss trusts its label until a setter on the view drops it, or until this moves: the patches
+// changed, or the key or main window did. Anything that changes a label some other way waits for one of those.
+static _Atomic(uint32_t) DPLabelEpoch = 1;
 
 @interface DPHideMiss : NSObject {
 @public
-    uint32_t _generation;
+    uint32_t _generation, _epoch;
+    const void *_window;
     NSUInteger _subviews;
     const void *_superview;
     NSString *_label;
@@ -62,10 +66,18 @@ static NSArray<NSValue *> *DPHiders(NSView *view) {
     DPHideMiss *miss = DPGet(view, &DPHidersUnmatchedKey);
     uint32_t generation = atomic_load_explicit(&DPHidesGeneration, memory_order_relaxed);
     NSUInteger subviewCount = view.subviews.count;
-    const void *superview = (__bridge const void *)view.superview;
+    const void *superview = (__bridge const void *)view.superview, *window = (__bridge const void *)view.window;
+    uint32_t epoch = atomic_load_explicit(&DPLabelEpoch, memory_order_relaxed);
+    BOOL fresh = miss && miss->_epoch == epoch && miss->_window == window;
+    if (fresh && miss->_generation == generation && miss->_subviews == subviewCount && miss->_superview == superview) {
+        DPShareLabel(nil);
+        return nil;
+    }
     NSString *label = DPSharedLabel(view) ?: @"";
     if (miss && miss->_generation == generation && miss->_subviews == subviewCount && miss->_superview == superview
         && [miss->_label isEqualToString:label]) {
+        miss->_epoch = epoch;
+        miss->_window = window;
         DPShareLabel(nil);
         return nil;
     }
@@ -89,6 +101,8 @@ static NSArray<NSValue *> *DPHiders(NSView *view) {
         miss->_subviews = subviewCount;
         miss->_superview = superview;
         miss->_label = [label copy];
+        miss->_epoch = epoch;
+        miss->_window = window;
     }
     return hiders;
 }
@@ -128,6 +142,58 @@ static BOOL DPHidden_isHidden(NSView *self, SEL _cmd) {
 }
 
 static void DPHidden_viewDidMoveToWindow(NSView *self, SEL _cmd);
+
+static void DPForgetMiss(NSView *view) {
+    if (DPGet(view, &DPHidersUnmatchedKey)) DPSet(view, &DPHidersUnmatchedKey, nil);
+}
+
+// The setters a label comes from: an explicit label, a tooltip, and the text or title AppKit derives one from.
+static void DPLabel_setAccessibilityLabel(NSView *self, SEL _cmd, NSString *label) {
+    DPForgetMiss(self);
+    DPCallOriginal(DPLabel_setAccessibilityLabel, self, label);
+}
+
+static void DPLabel_setToolTip(NSView *self, SEL _cmd, NSString *tip) {
+    DPForgetMiss(self);
+    DPCallOriginal(DPLabel_setToolTip, self, tip);
+}
+
+static void DPLabel_setStringValue(NSView *self, SEL _cmd, NSString *text) {
+    DPForgetMiss(self);
+    DPCallOriginal(DPLabel_setStringValue, self, text);
+}
+
+static void DPLabel_setAttributedStringValue(NSView *self, SEL _cmd, NSAttributedString *text) {
+    DPForgetMiss(self);
+    DPCallOriginal(DPLabel_setAttributedStringValue, self, text);
+}
+
+static void DPLabel_setTitle(NSView *self, SEL _cmd, NSString *title) {
+    DPForgetMiss(self);
+    DPCallOriginal(DPLabel_setTitle, self, title);
+}
+
+static void DPLabel_setAttributedTitle(NSView *self, SEL _cmd, NSAttributedString *title) {
+    DPForgetMiss(self);
+    DPCallOriginal(DPLabel_setAttributedTitle, self, title);
+}
+
+static void DPBumpLabelEpoch(NSNotification *note) { atomic_fetch_add(&DPLabelEpoch, 1); }
+
+static void DPInstallLabelWatch(void) {
+    for (Class cls in @[ NSView.class, NSControl.class, NSButton.class, NSTextField.class, NSImageView.class ]) {
+        DPHookClass(cls, @selector(setAccessibilityLabel:), (IMP)DPLabel_setAccessibilityLabel);
+        DPHookClass(cls, @selector(setToolTip:), (IMP)DPLabel_setToolTip);
+    }
+    DPHookClass(NSTextField.class, @selector(setStringValue:), (IMP)DPLabel_setStringValue);
+    DPHookClass(NSTextField.class, @selector(setAttributedStringValue:), (IMP)DPLabel_setAttributedStringValue);
+    DPHookClass(NSButton.class, @selector(setTitle:), (IMP)DPLabel_setTitle);
+    DPHookClass(NSButton.class, @selector(setAttributedTitle:), (IMP)DPLabel_setAttributedTitle);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[ DPPatchesDidChangeNotification, NSWindowDidBecomeKeyNotification, NSWindowDidBecomeMainNotification,
+                                       NSWindowDidResignKeyNotification, NSWindowDidResignMainNotification ])
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { DPBumpLabelEpoch(note); }];
+}
 
 static void DPEnforce(NSView *view) {
     DPHookClass(view.class, @selector(viewDidMoveToWindow), (IMP)DPHidden_viewDidMoveToWindow);
@@ -185,5 +251,8 @@ void DPInstallHides(void) {
     DPHideHosts = [NSHashTable weakObjectsHashTable];
     DPSuppressed = [NSHashTable weakObjectsHashTable];
     DPCacheHidePatches();
-    if (DPHidePatchCount) DPInstallHideHosts();
+    if (DPHidePatchCount) {
+        DPInstallLabelWatch();
+        DPInstallHideHosts();
+    }
 }

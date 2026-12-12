@@ -4,6 +4,7 @@
 DPPatch *const *DPPatches;
 NSUInteger DPPatchCount;
 BOOL DPTesting = YES;
+NSNotificationName const DPPatchesDidChangeNotification = @"DPPatchesDidChange";
 
 void DPAddLaunchFlag(NSString *flag) {}
 void DPDropLaunchFlag(NSString *flag) {}
@@ -87,6 +88,9 @@ static int failures;
 // Counts how often the hide rules are asked, so a cached miss can be measured instead of timed.
 static int gHideChecks;
 static BOOL DPCountedHide(NSView *view) { gHideChecks++; return NO; }
+static int gLabelChecks;
+static BOOL DPLabelHide(NSView *view) { gLabelChecks++; return DPHasLabel(view, @"Hide me"); }
+static DPPatch DPLabelPatch = { .key = @"labelHide", .hides = DPLabelHide };
 static DPPatch DPCountedPatch = { .key = @"countedHide", .hides = DPCountedHide };
 
 static void check(const char *what, BOOL ok) {
@@ -418,6 +422,60 @@ int main(void) {
         DPApplyHides(&DPCountedPatch);
         check("DPAnyHidesOn flips to NO on the cached production path once every hide patch is off", !DPAnyHidesOn());
         DPTesting = YES;
+    }
+    {
+        // A hide that matches on the label. Misses are remembered without re-reading the label, so the setters must drop them.
+        DPPatch *labelled[] = { &DPLabelPatch };
+        DPPatches = labelled;
+        DPPatchCount = 1;
+        DPLabelPatch.on = YES;
+        DPApplyHides(&DPLabelPatch);
+        DPTestWindow *labelWindow = [[DPTestWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1000, 600) styleMask:NSWindowStyleMaskBorderless
+                                                                      backing:NSBackingStoreBuffered defer:NO];
+        NSView *host = [[_TtC13NavigationBar17NavigationBarView alloc] initWithFrame:NSMakeRect(0, 0, 600, 40)];
+        NSButton *named = [NSButton new], *later = [NSButton new], *plainTitle = [NSButton new];
+        NSTextField *text = [NSTextField labelWithString:@"Other"];
+        named.accessibilityLabel = @"Hide me";
+        later.accessibilityLabel = @"Keep me";
+        plainTitle.title = @"Keep";
+        for (NSView *view in @[ named, later, plainTitle, text ]) [host addSubview:view];
+        [labelWindow.contentView addSubview:host];
+        for (int pass = 0; pass < 3; pass++) DPEnforceHides(host);
+        check("a view hidden by its label is hidden", named.hidden);
+        check("the others are left alone", !later.hidden && !plainTitle.hidden && !text.hidden);
+        int checks = gLabelChecks;
+        for (int pass = 0; pass < 20; pass++) DPEnforceHides(host);
+        check("a view hidden by its label stays hidden across layouts", named.hidden && gLabelChecks == checks);
+        later.accessibilityLabel = @"Hide me";
+        DPEnforceHides(host);
+        check("a label set to a hidden one hides the view on the next layout", later.hidden);
+        plainTitle.title = @"Hide me";
+        DPEnforceHides(host);
+        check("a button whose title now matches is re-evaluated", plainTitle.hidden);
+        text.stringValue = @"Hide me";
+        DPEnforceHides(host);
+        check("a text field's text is not its label", !text.hidden);
+        text.accessibilityLabel = @"Hide me";
+        DPEnforceHides(host);
+        check("a text field given a label is re-evaluated", text.hidden);
+        NSButton *tipped = [NSButton new];
+        [host addSubview:tipped];
+        DPEnforceHides(host);
+        tipped.accessibilityLabel = @"Hide me";
+        DPEnforceHides(host);
+        check("a view added with another label then relabelled is re-evaluated", tipped.hidden);
+        NSButton *moved = [NSButton new];
+        moved.accessibilityLabel = @"Keep me";
+        [host addSubview:moved];
+        DPEnforceHides(host);
+        [moved removeFromSuperview];
+        [labelWindow.contentView addSubview:moved];
+        moved.accessibilityLabel = @"Hide me";
+        DPEnforceHides(labelWindow.contentView);
+        check("a view that moved to a new parent is re-evaluated", moved.hidden);
+        DPLabelPatch.on = NO;
+        DPApplyHides(&DPLabelPatch);
+        check("turning the hide off shows them again", !named.hidden && !later.hidden && !plainTitle.hidden && !text.hidden && !tipped.hidden);
     }
     if (failures) return 1;
     puts("PASS: hide-chat-button");
