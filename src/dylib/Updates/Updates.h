@@ -3,6 +3,8 @@
 void DPInstallUpdates(void);
 void DPRunCLI(NSArray<NSString *> *args, void (^completion)(NSString *output));
 void DPRunCLIReporting(NSArray<NSString *> *args, void (^completion)(NSString *output, NSString *reason));
+// started gets the running task, so a caller can stop it.
+void DPRunCLITracked(NSArray<NSString *> *args, void (^started)(NSTask *task), void (^completion)(NSString *output, NSString *reason));
 void DPHandOffAndQuit(NSArray<NSString *> *args);
 
 extern NSString *const DPDia, *const DPTweaks;
@@ -36,6 +38,13 @@ extern NSNotificationName const DPUpdatesDidChangeNotification;
 - (NSDictionary *)run:(NSString *)part;
 - (void)download:(NSString *)part then:(void (^)(void))done;
 - (void)installAndRelaunch:(NSArray<NSString *> *)parts;
+// Stops this part's download without reporting a failure.
+- (void)cancelDownload:(NSString *)part;
+// True from the moment an install is handed to diapatch until Dia quits.
+@property (nonatomic, readonly) BOOL installing;
+// "Skip This Version": the version found now isn't offered again by an automatic check, only by a manual one.
+- (BOOL)skipped:(NSString *)part;
+- (void)skip:(NSString *)part;
 
 - (void)pretend:(NSString *)part;
 - (void)stopPretending;

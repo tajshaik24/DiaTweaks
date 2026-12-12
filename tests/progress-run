@@ -18,7 +18,7 @@ check test "$(field state)" = done
 check test "$(field command)" = update
 check test "$(field steps.4.state)" = done
 check test "$(field steps.4.id)" = sign
-case $out in *"[2/5] Downloading"*"100%  48.0 MB of 48.0 MB"*"[5/5] Signing"*) ;; *) echo "FAIL --progress output: $out" >&2; failures=$((failures + 1)) ;; esac
+case $out in *"[2/5] Downloading update"*"100%  48.0 MB of 48.0 MB"*"[5/5] Signing update"*) ;; *) echo "FAIL --progress output: $out" >&2; failures=$((failures + 1)) ;; esac
 
 out=$("$diapatch" self-update --dry-run)
 check test "$(field steps.2.id)" = verify
@@ -28,7 +28,7 @@ DIAPATCH_DRY_RUN_FAIL=install "$diapatch" apply --dry-run --relaunch --dia 2>"$t
 check test "$(field state)" = failed
 check test "$(field steps.0.state)" = failed
 check test "$(field steps.1.state)" = pending
-grep -q "installing failed" "$temporary/err" || { echo "FAIL the failure isn't on stderr" >&2; failures=$((failures + 1)); }
+grep -q "installing update failed" "$temporary/err" || { echo "FAIL the failure isn't on stderr" >&2; failures=$((failures + 1)); }
 check test "$(field error)" != ""
 
 DIAPATCH_DRY_RUN=1 "$diapatch" install --relaunch >/dev/null

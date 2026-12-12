@@ -1,5 +1,6 @@
 #import "Updates/Updates.h"
 #import "SafeMode/SafeMode.h"
+#import "Updates/UpdateWindow.h"
 #include <sys/stat.h>
 #include <sys/xattr.h>
 
@@ -77,6 +78,10 @@ static NSString *DPReasonIn(NSData *data) {
 static BOOL DPHandedOff;
 
 void DPRunCLIReporting(NSArray<NSString *> *args, void (^completion)(NSString *output, NSString *reason)) {
+    DPRunCLITracked(args, nil, completion);
+}
+
+void DPRunCLITracked(NSArray<NSString *> *args, void (^started)(NSTask *task), void (^completion)(NSString *output, NSString *reason)) {
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
     dispatch_async(queue, ^{
         NSTask *task = DPCLITask(args);
@@ -86,6 +91,7 @@ void DPRunCLIReporting(NSArray<NSString *> *args, void (^completion)(NSString *o
         NSString *output = nil, *reason = nil;
         NSError *launchError = nil;
         if ([task launchAndReturnError:&launchError]) {
+            if (started) dispatch_async(dispatch_get_main_queue(), ^{ started(task); });
             // Drain stderr concurrently so verbose child output can't fill the pipe buffer and deadlock stdout.
             __block NSData *errData = nil;
             dispatch_group_t group = dispatch_group_create();
@@ -114,7 +120,9 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 }
 
 @implementation DPUpdates {
-    BOOL _pretendFailure;
+    BOOL _pretendFailure, _installing;
+    NSMutableDictionary<NSString *, NSTask *> *_tasks;
+    NSMutableSet<NSString *> *_cancelled;
     NSMutableDictionary<NSString *, NSMutableArray *> *_whenDownloaded;
     NSMutableArray *_checked, *_recheck;
     BOOL _freshNext;
@@ -140,6 +148,8 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
     _recheck = [NSMutableArray new];
     _failed = [NSMutableDictionary new];
     _pretend = [NSMutableDictionary new];
+    _tasks = [NSMutableDictionary new];
+    _cancelled = [NSMutableSet new];
     return self;
 }
 
@@ -297,10 +307,45 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
         _pretend[part] = NSDate.date;
         return;
     }
-    DPRunCLIReporting(@[[part isEqual:DPDia] ? @"update" : @"self-update"], ^(NSString *output, NSString *reason) {
-        if (!output) self->_failed[part] = reason ?: @"";
+    [_cancelled removeObject:part];
+    DPRunCLITracked(@[[part isEqual:DPDia] ? @"update" : @"self-update"], ^(NSTask *task) { self->_tasks[part] = task; },
+                    ^(NSString *output, NSString *reason) {
+        [self->_tasks removeObjectForKey:part];
+        BOOL cancelled = [self->_cancelled containsObject:part];
+        [self->_cancelled removeObject:part];
+        if (!output && !cancelled) self->_failed[part] = reason ?: @"";
         [self finishDownload:part];
     });
+}
+
+- (void)cancelDownload:(NSString *)part {
+    if (![self downloading:part]) return;
+    if (_pretend[part]) {
+        [self stopPretending];
+        return;
+    }
+    [_cancelled addObject:part];
+    NSTask *task = _tasks[part];
+    if (!task) return;
+    // The download itself is curl, a child of diapatch.
+    NSTask *children = [NSTask new];
+    children.executableURL = [NSURL fileURLWithPath:@"/usr/bin/pkill"];
+    children.arguments = @[ @"-TERM", @"-P", @(task.processIdentifier).stringValue ];
+    [children launchAndReturnError:nil];
+    [task terminate];
+}
+
+- (BOOL)installing { return _installing; }
+
+- (BOOL)skipped:(NSString *)part {
+    id latest = DPUpdateEntry(self.found, part)[@"latest"];
+    return [latest isKindOfClass:NSString.class] && [[DPSettingsDefaults() stringForKey:[@"skippedUpdate." stringByAppendingString:part]] isEqual:latest];
+}
+
+- (void)skip:(NSString *)part {
+    id latest = DPUpdateEntry(self.found, part)[@"latest"];
+    if ([latest isKindOfClass:NSString.class]) [DPSettingsDefaults() setObject:latest forKey:[@"skippedUpdate." stringByAppendingString:part]];
+    [self changed];
 }
 
 - (void)stopTickingIfIdle {
@@ -344,7 +389,14 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
             pretended = YES;
         } else [args addObject:[part isEqual:DPDia] ? @"--dia" : @"--tweaks"];
     }
-    if (args.count > 1) DPHandOffAndQuit([args arrayByAddingObject:@"--window"]);
+    if (args.count > 1) {
+        _installing = YES;
+        [self changed];
+        DPHandOffAndQuit([args arrayByAddingObject:@"--window"]);
+        // Still here: the handoff didn't start.
+        if (!DPHandedOff) _installing = NO;
+        [self changed];
+    }
     else {
         // A pretended install only walks the steps: Dia stays open and nothing changes.
         if (pretended) DPLaunchCLIWithEnvironment(@[@"apply", @"--dry-run", @"--relaunch", @"--window"],
@@ -366,59 +418,6 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
     [self changed];
 }
 @end
-
-static void DPInstallDownloaded(DPUpdates *updates, NSArray<NSString *> *parts) {
-    NSMutableArray<NSString *> *staged = [NSMutableArray new], *missing = [NSMutableArray new], *reasons = [NSMutableArray new];
-    for (NSString *each in parts) {
-        if ([updates staged:each]) {
-            [staged addObject:each];
-            continue;
-        }
-        [missing addObject:DPPartName(each)];
-        NSString *reason = [updates failure:each];
-        if (reason) [reasons addObject:reason];
-    }
-    if (staged.count) return [updates installAndRelaunch:staged];
-    NSAlert *failed = [NSAlert new];
-    failed.messageText = [@"Couldn’t download " stringByAppendingString:[missing componentsJoinedByString:@" and "]];
-    failed.informativeText = [reasons componentsJoinedByString:@"\n"];
-    [failed runModal];
-}
-
-static void DPShowUpdateAlert(void) {
-    DPUpdates *updates = DPUpdates.shared;
-    [updates checkNow:^{
-        NSMutableArray<NSString *> *parts = [NSMutableArray new], *names = [NSMutableArray new];
-        for (NSString *part in DPParts()) {
-            BOOL staged = [updates staged:part];
-            if (!staged && ![updates available:part]) continue;
-            [parts addObject:part];
-            [names addObject:[NSString stringWithFormat:@"%@ %@", DPPartName(part), updates.found[part][staged ? @"staged" : @"latest"]]];
-        }
-        NSAlert *alert = [NSAlert new];
-        if (!parts.count) {
-            alert.messageText = !updates.found ? @"Couldn’t check for updates" : updates.checkProblem ?: @"Dia and DiaTweaks are up to date";
-            [alert runModal];
-            return;
-        }
-        alert.messageText = [[names componentsJoinedByString:@" and "] stringByAppendingString:@" available"];
-        BOOL allStaged = YES;
-        for (NSString *part in parts) allStaged &= [updates staged:part];
-        BOOL many = parts.count > 1;
-        NSString *what = many ? @"them" : @"it", *are = many ? @"they’re" : @"it’s";
-        alert.informativeText = allStaged ? [NSString stringWithFormat:@"Dia relaunches to install %@.", what]
-                                          : [NSString stringWithFormat:@"Dia relaunches to install %@ once %@ downloaded.", what, are];
-        [alert addButtonWithTitle:@"Update and Relaunch"];
-        [alert addButtonWithTitle:@"Later"];
-        if ([alert runModal] != NSAlertFirstButtonReturn) return;
-        __block NSUInteger left = parts.count;
-        void (^ready)(void) = ^{ if (--left == 0) DPInstallDownloaded(updates, parts); };
-        for (NSString *part in parts) {
-            if ([updates staged:part]) ready();
-            else [updates download:part then:ready];
-        }
-    }];
-}
 
 static void DPInstallOnQuit(void) {
     if (DPHandedOff) return;
@@ -450,7 +449,7 @@ static BOOL DPUpdater_startUpdater(id self, SEL _cmd, NSError **error) {
 
 static void DPUpdater_checkForUpdates(id self, SEL _cmd) {
     DPSaveDiaFeed(self);
-    DPShowUpdateAlert();
+    [DPUpdateWindow.shared checkManually];
 }
 
 static void DPUpdater_checkForUpdatesInBackground(id self, SEL _cmd) {
@@ -473,15 +472,20 @@ void DPInstallUpdates(void) {
     DPHook("SPUUpdater", @selector(checkForUpdatesInBackground), (IMP)DPUpdater_checkForUpdatesInBackground);
     DPHook("SPUUpdater", @selector(automaticallyChecksForUpdates), (IMP)DPUpdater_automaticallyChecksForUpdates);
     DPOnLaunch(^{
-        DPOnMenuItem(nil, @"Check for Updates", ^{ DPShowUpdateAlert(); });
+        DPInstallUpdateMenuItem();
         if (DPAutoLevelOf(DPDia) == DPAutoOff && DPAutoLevelOf(DPTweaks) == DPAutoOff) return;
         // Dia builds its windows and tabs first, and a paused launch never reaches the network at all.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             DPUpdates *updates = DPUpdates.shared;
             [updates checkAutomatically:^{
-                for (NSString *part in DPParts())
-                    if (DPAutoLevelOf(part) >= DPAutoDownload && !DPIsLocalBuild(part) && [updates available:part] && ![updates failed:part])
-                        [updates download:part then:nil];
+                NSMutableArray<NSString *> *offer = [NSMutableArray new];
+                for (NSString *part in DPParts()) {
+                    if (![updates available:part] || [updates failed:part] || DPIsLocalBuild(part)) continue;
+                    if (DPAutoLevelOf(part) >= DPAutoDownload) [updates download:part then:nil];
+                    // Notify: the offer comes up without taking focus. A skipped version waits for a manual check.
+                    else if (DPAutoLevelOf(part) == DPAutoNotify && ![updates skipped:part]) [offer addObject:part];
+                }
+                if (offer.count) [DPUpdateWindow.shared announce:offer];
             }];
         });
     });

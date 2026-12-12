@@ -4,146 +4,67 @@
 
 static const NSTimeInterval kNeverStarted = 20, kReopenWait = 25, kRunLimit = 15 * 60;
 
-@interface RunProgressController : NSObject <NSWindowDelegate>
-@end
+// Sparkle's status window, 400 × 114: the icon at (20, 4), the title at x 92 and 14 from the top, a 20 pt bar 8 below it,
+// then a 28 pt row with the status line and the one button 20 from the right edge.
+@implementation RunStatusView
+- (BOOL)isFlipped { return YES; }
 
-@implementation RunProgressController {
-    NSString *_home, *_runID, *_shown;
-    BOOL _failuresOnly, _closing;
-    BOOL (^_diaRunning)(void);
-    NSDate *_launched, *_finishedAt;
-    NSWindow *_window;
-    NSTextField *_headline, *_detail, *_problem;
-    NSProgressIndicator *_bar;
-    NSStackView *_steps, *_buttons;
-    NSTimer *_timer;
-}
-
-- (instancetype)initWithHome:(NSString *)home run:(NSString *)runID failuresOnly:(BOOL)failuresOnly diaRunning:(BOOL (^)(void))diaRunning {
-    if (!(self = [super init])) return nil;
-    _home = home;
-    _runID = runID;
-    _failuresOnly = failuresOnly;
-    _diaRunning = diaRunning;
-    _launched = NSDate.date;
-    [self build];
-    return self;
-}
-
-static NSTextField *label(CGFloat size, NSFontWeight weight, NSColor *color) {
-    NSTextField *field = [NSTextField wrappingLabelWithString:@""];
-    field.font = [NSFont systemFontOfSize:size weight:weight];
-    field.textColor = color;
-    field.selectable = NO;
-    return field;
-}
-
-- (void)build {
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 380, 100) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-                                            backing:NSBackingStoreBuffered defer:NO];
-    _window.delegate = self;
-    _window.releasedWhenClosed = NO;
-    _window.level = NSFloatingWindowLevel;
-    _window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    _window.title = @"Updating";
-    _headline = label(13, NSFontWeightSemibold, NSColor.labelColor);
-    _detail = label(11, NSFontWeightRegular, NSColor.secondaryLabelColor);
-    _problem = label(12, NSFontWeightRegular, NSColor.labelColor);
-    _bar = [NSProgressIndicator new];
+- (instancetype)initWithIcon:(NSImage *)icon {
+    if (!(self = [super initWithFrame:NSMakeRect(0, 0, 400, 114)])) return nil;
+    NSImageView *image = [NSImageView imageViewWithImage:icon];
+    image.frame = NSMakeRect(20, 4, 64, 64);
+    _stepTitle = [NSTextField labelWithString:@""];
+    _stepTitle.font = [NSFont boldSystemFontOfSize:13];
+    _stepTitle.frame = NSMakeRect(92, 14, 288, 16);
+    _stepTitle.lineBreakMode = NSLineBreakByTruncatingTail;
+    _bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(92, 38, 288, 20)];
     _bar.style = NSProgressIndicatorStyleBar;
     _bar.minValue = 0;
     _bar.maxValue = 1;
     _bar.indeterminate = YES;
-    _steps = [NSStackView stackViewWithViews:@[]];
-    _steps.orientation = NSUserInterfaceLayoutOrientationVertical;
-    _steps.alignment = NSLayoutAttributeLeading;
-    _steps.spacing = 6;
-    NSButton *log = [NSButton buttonWithTitle:@"Open Log" target:self action:@selector(openLog:)];
-    NSButton *close = [NSButton buttonWithTitle:@"Close" target:self action:@selector(closeWindow:)];
-    close.keyEquivalent = @"\r";
-    NSView *spacer = [NSView new];
-    [spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-    _buttons = [NSStackView stackViewWithViews:@[ spacer, log, close ]];
-    _buttons.hidden = YES;
+    _statusLine = [NSTextField labelWithString:@""];
+    _statusLine.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightRegular];
+    _statusLine.frame = NSMakeRect(92, 72, 288, 16);
+    _statusLine.lineBreakMode = NSLineBreakByTruncatingTail;
+    _button = [NSButton buttonWithTitle:@"" target:nil action:nil];
+    _button.controlSize = NSControlSizeLarge;
+    _button.hidden = YES;
+    for (NSView *view in @[ image, _stepTitle, _bar, _statusLine, _button ]) [self addSubview:view];
+    return self;
+}
+@end
 
-    NSStackView *content = [NSStackView stackViewWithViews:@[ _headline, _steps, _bar, _detail, _problem, _buttons ]];
-    content.orientation = NSUserInterfaceLayoutOrientationVertical;
-    content.alignment = NSLayoutAttributeLeading;
-    content.spacing = 12;
-    content.edgeInsets = NSEdgeInsetsMake(18, 20, 16, 20);
-    [content setCustomSpacing:6 afterView:_bar];
-    for (NSView *view in @[ _headline, _bar, _detail, _problem, _buttons ]) [view.widthAnchor constraintEqualToAnchor:content.widthAnchor constant:-40].active = YES;
-    [content.widthAnchor constraintEqualToConstant:380].active = YES;
-    _window.contentView = content;
-    [self refresh];
+@interface RunProgressController : NSObject
+@end
+
+@implementation RunProgressController {
+    NSString *_home, *_app;
+    BOOL _failuresOnly, _closing;
+    BOOL (^_diaRunning)(void);
+    NSDate *_launched, *_finishedAt;
+    NSWindow *_window;
+    RunStatusView *_view;
+    BOOL _alerting;
 }
 
-- (NSView *)rowFor:(NSDictionary *)step {
-    NSString *state = step[@"state"];
-    NSView *icon;
-    if ([state isEqual:@"active"]) {
-        // Work is in flight, so this one spins.
-        NSProgressIndicator *spinner = [NSProgressIndicator new];
-        spinner.style = NSProgressIndicatorStyleSpinning;
-        spinner.controlSize = NSControlSizeSmall;
-        spinner.displayedWhenStopped = YES;
-        [spinner startAnimation:nil];
-        icon = spinner;
-    } else {
-        NSString *symbol = @"circle";
-        NSColor *tint = NSColor.tertiaryLabelColor;
-        if ([state isEqual:@"done"]) { symbol = @"checkmark.circle.fill"; tint = NSColor.systemGreenColor; }
-        else if ([state isEqual:@"failed"]) { symbol = @"xmark.circle.fill"; tint = NSColor.systemRedColor; }
-        NSImageView *image = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:state]];
-        image.contentTintColor = tint;
-        icon = image;
-    }
-    [icon.widthAnchor constraintEqualToConstant:16].active = YES;
-    [icon.heightAnchor constraintEqualToConstant:16].active = YES;
-    NSTextField *title = [NSTextField labelWithString:step[@"title"]];
-    BOOL pending = [state isEqual:@"pending"];
-    title.font = [NSFont systemFontOfSize:12 weight:[state isEqual:@"active"] ? NSFontWeightSemibold : NSFontWeightRegular];
-    title.textColor = pending ? NSColor.secondaryLabelColor : NSColor.labelColor;
-    NSStackView *row = [NSStackView stackViewWithViews:@[ icon, title ]];
-    row.spacing = 8;
-    return row;
-}
-
-- (void)show:(NSDictionary *)view {
-    double fraction = [view[@"fraction"] doubleValue];
-    // The fraction moves every tick; the rest only when something changes.
-    NSMutableDictionary *rest = [view mutableCopy];
-    [rest removeObjectForKey:@"fraction"];
-    [rest removeObjectForKey:@"detail"];
-    NSString *shape = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:rest options:NSJSONWritingSortedKeys error:NULL] encoding:NSUTF8StringEncoding];
-    if (![shape isEqual:_shown]) {
-        _shown = shape;
-        _headline.stringValue = view[@"headline"];
-        for (NSView *row in _steps.arrangedSubviews) [row removeFromSuperview];
-        for (NSDictionary *step in view[@"steps"]) [_steps addArrangedSubview:[self rowFor:step]];
-        NSString *problem = view[@"problem"];
-        _problem.stringValue = problem ?: @"";
-        _problem.hidden = !problem;
-        _buttons.hidden = !problem;
-        _bar.hidden = problem != nil;
-        _detail.hidden = problem != nil;
-        [_window layoutIfNeeded];
-        [_window setContentSize:_window.contentView.fittingSize];
-    }
-    _detail.stringValue = view[@"detail"];
-    if (fraction < 0) {
-        _bar.indeterminate = YES;
-        [_bar startAnimation:nil];
-    } else {
-        [_bar stopAnimation:nil];
-        _bar.indeterminate = NO;
-        _bar.doubleValue = fraction;
-    }
-}
-
-- (void)problem:(NSString *)text steps:(NSArray *)steps {
-    [self show:@{ @"headline" : @"The update didn’t finish", @"detail" : @"", @"fraction" : @(-1), @"steps" : steps ?: @[], @"problem" : text, @"finished" : @NO }];
-    [self reveal];
+- (instancetype)initWithHome:(NSString *)home app:(NSString *)app failuresOnly:(BOOL)failuresOnly diaRunning:(BOOL (^)(void))diaRunning {
+    if (!(self = [super init])) return nil;
+    _home = home;
+    _app = app;
+    _failuresOnly = failuresOnly;
+    _diaRunning = diaRunning;
+    _launched = NSDate.date;
+    NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:app];
+    icon.size = NSMakeSize(64, 64);
+    _view = [[RunStatusView alloc] initWithIcon:icon];
+    // Titled with no close button, like Sparkle's.
+    _window = [[NSWindow alloc] initWithContentRect:_view.bounds styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    _window.releasedWhenClosed = NO;
+    _window.level = NSFloatingWindowLevel;
+    _window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    _window.title = @"Updating Dia";
+    _window.contentView = _view;
+    return self;
 }
 
 - (void)reveal {
@@ -152,94 +73,88 @@ static NSTextField *label(CGFloat size, NSFontWeight weight, NSColor *color) {
     [_window orderFrontRegardless];
 }
 
+- (void)show:(NSDictionary *)view title:(NSString *)title {
+    if (title.length) _window.title = title;
+    _view.stepTitle.stringValue = view[@"headline"];
+    _view.statusLine.stringValue = view[@"detail"] ?: @"";
+    double fraction = [view[@"fraction"] doubleValue];
+    if (fraction < 0) {
+        _view.bar.indeterminate = YES;
+        [_view.bar startAnimation:nil];
+    } else {
+        [_view.bar stopAnimation:nil];
+        _view.bar.indeterminate = NO;
+        _view.bar.doubleValue = fraction;
+    }
+    [self reveal];
+}
+
+// Sparkle ends a failed update with an alert in place of its window.
+- (void)problem:(NSString *)text {
+    if (_alerting) return;
+    _alerting = YES;
+    [_window orderOut:nil];
+    NSAlert *alert = [NSAlert new];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.icon = [NSWorkspace.sharedWorkspace iconForFile:_app];
+    alert.messageText = @"Update Error!";
+    alert.informativeText = text;
+    [alert addButtonWithTitle:@"Open Log"];
+    [alert addButtonWithTitle:@"OK"];
+    [NSApp activateIgnoringOtherApps:YES];
+    if ([alert runModal] == NSAlertFirstButtonReturn)
+        [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[_home stringByAppendingPathComponent:@"diapatch.log"]]];
+    exit(0);
+}
+
 - (void)refresh {
+    if (_alerting) return;
     NSDate *now = NSDate.date;
     NSDictionary *progress = [RunProgress read:[_home stringByAppendingPathComponent:kProgressFile]];
     if (!progress) {
-        if ([now timeIntervalSinceDate:_launched] > kNeverStarted) [self problem:@"The update never started." steps:nil];
-        else if (!_window.visible && !_failuresOnly) {
-            [self show:@{ @"headline" : @"Starting…", @"detail" : @"", @"fraction" : @(-1), @"steps" : @[] }];
-            [self reveal];
-        }
+        if ([now timeIntervalSinceDate:_launched] > kNeverStarted) [self problem:@"The update never started."];
+        else if (!_failuresOnly) [self show:@{ @"headline" : @"Starting…", @"detail" : @"", @"fraction" : @(-1) } title:nil];
         return;
     }
-    if ([progress[@"title"] length]) _window.title = progress[@"title"];
     NSDictionary *view = [RunProgress presentation:progress now:now];
     NSTimeInterval started = [progress[@"started"] doubleValue];
-    if (!view[@"problem"] && [progress[@"state"] isEqual:@"running"] && started > 0 && now.timeIntervalSince1970 - started > kRunLimit) {
-        [self problem:@"The update is taking too long." steps:view[@"steps"]];
-        return;
-    }
-    if (view[@"problem"]) {
-        [self show:view];
-        [self reveal];
-        return;
-    }
-    if ([view[@"finished"] boolValue]) {
-        [self finished:view progress:progress];
-        return;
-    }
-    if (!_failuresOnly) {
-        [self show:view];
-        [self reveal];
-    }
+    if (view[@"problem"]) return [self problem:view[@"problem"]];
+    if ([progress[@"state"] isEqual:@"running"] && started > 0 && now.timeIntervalSince1970 - started > kRunLimit)
+        return [self problem:@"The update is taking too long."];
+    NSString *title = [progress[@"title"] length] ? progress[@"title"] : nil;
+    if ([view[@"finished"] boolValue]) return [self finished:view progress:progress title:title];
+    if (!_failuresOnly) [self show:view title:title];
 }
 
-- (void)finished:(NSDictionary *)view progress:(NSDictionary *)progress {
+- (void)finished:(NSDictionary *)view progress:(NSDictionary *)progress title:(NSString *)title {
     if (!_finishedAt) _finishedAt = NSDate.date;
     BOOL relaunches = NO;
     for (NSDictionary *step in progress[@"steps"]) relaunches |= [step[@"id"] isEqual:@"relaunch"];
     NSTimeInterval since = -_finishedAt.timeIntervalSinceNow;
     if (!relaunches) {
-        if (_window.visible) [self show:view];
-        if (since > 1.2 || !_window.visible) [self leave];
+        if (since > 1.2 || !_window.visible) exit(0);
         return;
     }
     if (_diaRunning()) {
-        if (since > 1) [self leave];
-        else if (_window.visible) [self show:view];
+        if (since > 1 || !_window.visible) exit(0);
         return;
     }
-    if (since > kReopenWait) {
-        [self problem:@"Dia didn’t reopen. Open it from the Applications folder." steps:view[@"steps"]];
-        return;
-    }
-    if (!_failuresOnly) {
-        NSMutableDictionary *waiting = [view mutableCopy];
-        waiting[@"headline"] = @"Reopening Dia…";
-        waiting[@"fraction"] = @(-1);
-        [self show:waiting];
-        [self reveal];
-    }
-}
-
-- (void)leave {
-    if (_closing) return;
-    _closing = YES;
-    [_timer invalidate];
-    [_window orderOut:nil];
-    exit(0);
+    if (since > kReopenWait) return [self problem:@"Dia didn’t reopen. Open it from the Applications folder."];
+    if (!_failuresOnly) [self show:@{ @"headline" : @"Reopening Dia…", @"detail" : @"", @"fraction" : @(-1) } title:title];
 }
 
 - (void)start {
-    _timer = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) { [self refresh]; }];
+    [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) { [self refresh]; }];
 }
-
-- (void)openLog:(id)sender {
-    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[_home stringByAppendingPathComponent:@"diapatch.log"]]];
-}
-
-- (void)closeWindow:(id)sender { [self leave]; }
-- (BOOL)windowShouldClose:(NSWindow *)sender { [self leave]; return NO; }
 @end
 
-int RunProgressWindow(NSString *home, NSString *runID, BOOL failuresOnly, BOOL (^diaRunning)(void)) {
+int RunProgressWindow(NSString *home, NSString *app, BOOL failuresOnly, BOOL (^diaRunning)(void)) {
     @autoreleasepool {
-        NSApplication *app = NSApplication.sharedApplication;
-        app.activationPolicy = NSApplicationActivationPolicyAccessory;
-        RunProgressController *controller = [[RunProgressController alloc] initWithHome:home run:runID failuresOnly:failuresOnly diaRunning:diaRunning];
+        NSApplication *application = NSApplication.sharedApplication;
+        application.activationPolicy = NSApplicationActivationPolicyAccessory;
+        RunProgressController *controller = [[RunProgressController alloc] initWithHome:home app:app failuresOnly:failuresOnly diaRunning:diaRunning];
         [controller start];
-        [app run];
+        [application run];
     }
     return 0;
 }

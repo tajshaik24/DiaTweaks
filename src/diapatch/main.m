@@ -1401,12 +1401,12 @@ static void openWindow(NSString *runID, BOOL failuresOnly) {
 static NSDictionary<NSString *, NSArray<NSString *> *> *stepTitles(void) {
     return @{
         @"check" : @[ @"Check for updates", @"Checking for updates" ],
-        @"download" : @[ @"Download", @"Downloading" ],
+        @"download" : @[ @"Download", @"Downloading update" ],
         @"verify" : @[ @"Verify the download", @"Verifying the download" ],
         @"build" : @[ @"Build patched Dia", @"Building patched Dia" ],
-        @"sign" : @[ @"Sign", @"Signing" ],
+        @"sign" : @[ @"Sign", @"Signing update" ],
         @"wait" : @[ @"Quit Dia", @"Waiting for Dia to quit" ],
-        @"install" : @[ @"Install", @"Installing" ],
+        @"install" : @[ @"Install", @"Installing update" ],
         @"relaunch" : @[ @"Reopen Dia", @"Reopening Dia" ],
         @"repair" : @[ @"Remove the download mark", @"Removing the download mark" ],
     };
@@ -1509,7 +1509,8 @@ int main(int argc, const char *argv[]) {
                 if (!strcmp(argv[i], "--run") && i + 1 < argc) run = @(argv[++i]);
             BOOL failuresOnly = NO;
             for (int i = 2; i < argc; i++) failuresOnly |= !strcmp(argv[i], "--failures-only");
-            return RunProgressWindow(gHome, run, failuresOnly, ^BOOL { return appRunning(); });
+            (void)run;
+            return RunProgressWindow(gHome, gApp, failuresOnly, ^BOOL { return appRunning(); });
         }
         NSArray<NSString *> *allowed = @{
             @"install" : @[ @"--relaunch", @"--window", @"--window-on-failure", @"--progress", @"--dry-run" ], @"build" : @[ @"--progress", @"--dry-run" ],

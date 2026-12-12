@@ -47,6 +47,7 @@ static NSString *DPTestDomain(void) { return [NSString stringWithFormat:@"com.di
 @end
 
 #import "Updates/Updates.m"
+#import "Updates/UpdateWindow.m"
 #import "Settings/Controls.m"
 #import "Settings/SoftwareUpdate.m"
 
@@ -322,6 +323,97 @@ int main(void) {
             expect(![updates available:DPDia] && ![updates available:DPTweaks] && [updates progress:DPDia] <= 1,
                    [NSString stringWithFormat:@"check output %@ reads as nothing available", garbage]);
         }
+
+        // The update windows: menu titles, status words, the offer's copy and the release notes.
+        writeStubCLI(cli, @"#!/bin/sh\nprintf '{\"dia\":{\"installed\":\"1.58.0 (100)\",\"latest\":\"1.59.0 (200)\",\"size\":100,\"staged\":null,\"available\":true,\"error\":null,\"releaseNotes\":\"https://example.test/dia\"},\"tweaks\":{\"installed\":\"v1.2.4.4\",\"latest\":\"v1.2.4.5\",\"size\":10,\"staged\":null,\"available\":true,\"error\":null,\"releaseNotes\":\"https://example.test/tweaks\"}}'\n");
+        checked = NO;
+        [updates check:^{ checked = YES; }];
+        pumpUntil(^BOOL { return checked; }, 5);
+        DPUpdateState *state = DPUpdateStateNow(NO);
+        expect(state.kind == DPUpdateAvailable && state.parts.count == 2, @"both updates found read as available");
+        expect([DPUpdateMenuTitle(state) isEqual:@"Update Available: Dia 1.59.0 (200) and DiaTweaks v1.2.4.5…"], @"the menu names what is available");
+        expect([DPUpdateOfferHeadline(@[ DPTweaks ]) isEqual:@"A new version of DiaTweaks is available!"], @"the offer's headline for one update");
+        expect([DPUpdateOfferBody(@[ DPTweaks ]) isEqual:@"DiaTweaks v1.2.4.5 is now available—you have v1.2.4.4. Would you like to download it now?"], @"the offer's body for one update");
+        expect([DPUpdateOfferHeadline(@[ DPDia, DPTweaks ]) isEqual:@"New versions of Dia and DiaTweaks are available!"], @"the offer's headline for both");
+        expect([DPUpdateOfferBody(@[ DPDia, DPTweaks ]) hasSuffix:@"Would you like to download them now?"], @"the offer's body for both");
+        [updates skip:DPTweaks];
+        expect([updates skipped:DPTweaks] && DPUpdateStateNow(NO).parts.count == 1 && DPUpdateStateNow(YES).parts.count == 2, @"a skipped version is left out unless the check is manual");
+        expect([DPUpdateMenuTitle(DPUpdateStateNow(NO)) isEqual:@"Update Available: Dia 1.59.0 (200)…"], @"a skipped version leaves the menu title");
+        DPUpdateState *downloading = [DPUpdateState new];
+        downloading.kind = DPUpdateDownloading;
+        downloading.progress = 0.42;
+        expect([DPUpdateMenuTitle(downloading) isEqual:@"Downloading Update… 42%"], @"the menu shows the download's percentage");
+        DPUpdateState *ready = [DPUpdateState new];
+        ready.kind = DPUpdateReady;
+        ready.parts = @[ DPTweaks ];
+        expect([DPUpdateMenuTitle(ready) isEqual:@"Restart to Update to DiaTweaks v1.2.4.5"], @"the menu offers the restart");
+        expect([DPUpdateMenuTitle([DPUpdateState new]) isEqual:@"Check for Updates…"], @"nothing to do reads Check for Updates…");
+
+        NSDictionary *checking = DPUpdateStatusPresentation(DPUpdateChecking, @[], -1, nil);
+        expect([checking[@"windowTitle"] isEqual:@"Software Update"] && [checking[@"stepTitle"] isEqual:@"Checking for updates…"] && [checking[@"buttonTitle"] isEqual:@"Cancel"] && [checking[@"fraction"] doubleValue] < 0, @"status: checking");
+        NSDictionary *getting = DPUpdateStatusPresentation(DPUpdateDownloading, @[ DPTweaks ], 0.4, @"1.3 MB of 3.1 MB");
+        expect([getting[@"windowTitle"] isEqual:@"Updating DiaTweaks"] && [getting[@"stepTitle"] isEqual:@"Downloading update…"] && [getting[@"statusLine"] isEqual:@"1.3 MB of 3.1 MB"]
+               && [getting[@"buttonTitle"] isEqual:@"Cancel"] && [getting[@"buttonEnabled"] boolValue], @"status: downloading");
+        NSDictionary *extracting = DPUpdateStatusPresentation(DPUpdateDownloading, @[ DPDia ], 1, nil);
+        expect([extracting[@"stepTitle"] isEqual:@"Extracting update…"] && [extracting[@"windowTitle"] isEqual:@"Updating Dia"] && ![extracting[@"buttonEnabled"] boolValue], @"status: extracting");
+        NSDictionary *readyStatus = DPUpdateStatusPresentation(DPUpdateReady, @[ DPDia, DPTweaks ], 1, nil);
+        expect([readyStatus[@"stepTitle"] isEqual:@"Ready to Install"] && [readyStatus[@"buttonTitle"] isEqual:@"Install and Relaunch"] && [readyStatus[@"windowTitle"] isEqual:@"Updating Dia and DiaTweaks"], @"status: ready");
+        NSDictionary *installing = DPUpdateStatusPresentation(DPUpdateInstalling, @[ DPDia ], -1, nil);
+        expect([installing[@"stepTitle"] isEqual:@"Installing update…"] && installing[@"buttonTitle"] == nil, @"status: installing");
+
+        // Release notes: the real v1.2.4.4 body and the new format.
+        NSString *fixtures = [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
+        NSString *real = [NSString stringWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"fixtures/release-v1.2.4.4.md"] encoding:NSUTF8StringEncoding error:nil];
+        NSAttributedString *notes = DPReleaseNotesText(real);
+        NSString *plain = notes.string;
+        expect([plain hasPrefix:@"✨ New tweaks\n"] && [plain containsString:@"🐛 Fixes"], @"headings lose their ## marks");
+        expect(![plain containsString:@"##"] && ![plain containsString:@"**"] && ![plain containsString:@"]("], @"no Markdown syntax is left on screen");
+        NSRange heading = [plain rangeOfString:@"✨ New tweaks"];
+        NSFont *headingFont = [notes attribute:NSFontAttributeName atIndex:heading.location effectiveRange:nil];
+        expect(fabs(headingFont.pointSize - 19.5) < 0.01 && [NSFontManager.sharedFontManager traitsOfFont:headingFont] & NSBoldFontMask, @"## headings are 19.5 pt bold, as in mouse-master");
+        NSRange link = [plain rangeOfString:@"Dark Mode for Websites"];
+        NSURL *target = [notes attribute:NSLinkAttributeName atIndex:link.location effectiveRange:nil];
+        expect([target.absoluteString isEqual:@"https://github.com/tajshaik24/DiaTweaks/wiki/Dark-Mode-for-Websites"], @"a link carries its address");
+        NSFont *boldFont = [notes attribute:NSFontAttributeName atIndex:link.location effectiveRange:nil];
+        expect([NSFontManager.sharedFontManager traitsOfFont:boldFont] & NSBoldFontMask, @"**bold** is bold");
+        expect([plain containsString:@"Dark Mode for Websites\u2028"] || [plain containsString:@"Websites\u2028Draw light"], @"a trailing backslash is a hard line break");
+        expect([plain containsString:@"•\tKeep Hide Sidebar Button steady"] && [plain containsString:@"◦"] == NO, @"list items get a bullet");
+        NSRange item = [plain rangeOfString:@"Keep Hide Sidebar Button steady"];
+        NSParagraphStyle *itemStyle = [notes attribute:NSParagraphStyleAttributeName atIndex:item.location effectiveRange:nil];
+        expect(itemStyle.headIndent == 46 && itemStyle.firstLineHeadIndent == 28, @"list items sit in from the notes edge with a hanging indent");
+        NSRange tail = [plain rangeOfString:@"All changes"];
+        expect([[notes attribute:NSLinkAttributeName atIndex:tail.location effectiveRange:nil] isKindOfClass:NSURL.class], @"the final line's link works");
+
+        NSString *fresh = [NSString stringWithContentsOfFile:[fixtures stringByAppendingPathComponent:@"fixtures/release-new-format.md"] encoding:NSUTF8StringEncoding error:nil];
+        NSAttributedString *freshNotes = DPReleaseNotesText(fresh);
+        for (NSString *title in @[ @"New tweaks", @"Improvements", @"Faster", @"Fixes" ]) {
+            NSRange at = [freshNotes.string rangeOfString:title];
+            NSFont *font = at.location == NSNotFound ? nil : [freshNotes attribute:NSFontAttributeName atIndex:at.location effectiveRange:nil];
+            expect(font && fabs(font.pointSize - 19.5) < 0.01, [NSString stringWithFormat:@"the %@ heading renders as a heading", title]);
+        }
+        NSRange code = [freshNotes.string rangeOfString:@"diatweaks update"];
+        NSFont *codeFont = [freshNotes attribute:NSFontAttributeName atIndex:code.location effectiveRange:nil];
+        expect(codeFont.isFixedPitch, @"`code` is monospaced");
+        expect([freshNotes.string containsString:@"Tested with Dia 1.61.0 · All changes"], @"the closing line reads as text with a link");
+        expect(![DPReleaseNotesText(@"").string isEqual:@""] && [DPReleaseNotesText(@"").string isEqual:@"No release notes."], @"an empty body reads No release notes.");
+
+        // Which releases an update spans.
+        NSArray *all = @[
+            @{ @"tag_name" : @"v1.2.4.5", @"body" : @"five" }, @{ @"tag_name" : @"v1.2.4.3", @"body" : @"three" }, @{ @"tag_name" : @"v1.2.4.4", @"body" : @"four" },
+            @{ @"tag_name" : @"v1.2.4.6", @"body" : @"six (not offered yet)" }, @{ @"tag_name" : @"v1.2.4.2", @"body" : @"two" },
+            @{ @"tag_name" : @"v1.2.4.4-draft", @"draft" : @YES, @"body" : @"draft" }, @{ @"tag_name" : @"v1.2.0-taj.2", @"body" : @"old" },
+        ];
+        NSArray *between = DPReleasesBetween(all, @"v1.2.4.2", @"v1.2.4.5");
+        NSArray *tags = [between valueForKey:@"tag_name"];
+        expect([tags isEqual:@[ @"v1.2.4.5", @"v1.2.4.4", @"v1.2.4.3" ]], @"every release after the installed one up to the offered one, newest first");
+        expect([[DPReleasesBetween(all, @"v1.2.4.5", @"v1.2.4.5") valueForKey:@"tag_name"] isEqual:@[]], @"nothing between a release and itself");
+        expect([[DPReleasesBetween(all, nil, @"v1.2.4.5") valueForKey:@"tag_name"] isEqual:@[ @"v1.2.4.5" ]], @"a source build sees only the offered release");
+        expect([[DPReleasesBetween(all, @"v1.2.0-taj.1", @"v1.2.0-taj.2") valueForKey:@"tag_name"] isEqual:@[ @"v1.2.0-taj.2" ]], @"the older -taj tags compare by their numbers");
+        NSString *spanning = DPReleaseNotesMarkdown(between, @"https://example.test/tweaks");
+        expect([spanning hasPrefix:@"# v1.2.4.5\n\nfive"] && [spanning containsString:@"# v1.2.4.3\n\nthree"] && ![spanning containsString:@"two"], @"several releases each sit under their version");
+        expect([DPReleaseNotesMarkdown(@[ all[0] ], nil) isEqual:@"five"], @"one release shows its body alone");
+        expect([DPReleaseNotesMarkdown(@[], @"https://example.test/tweaks") isEqual:@"No release notes.\n\n[Release Notes](https://example.test/tweaks)"], @"no notes reads No release notes. with a link to the page");
+        expect([DPReleaseNotesMarkdown(@[ @{ @"tag_name" : @"v9", @"body" : @"  " } ], nil) isEqual:@"No release notes."], @"a blank body counts as no notes");
 
         [NSUserDefaults.standardUserDefaults removePersistentDomainForName:DPTestDomain()];
         [NSFileManager.defaultManager removeItemAtPath:temp error:nil];
