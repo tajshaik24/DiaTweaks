@@ -25,6 +25,13 @@ static NSMenuItem *DPPinItem(NSMenu *menu) {
     return DPShownItem([menu itemWithTitle:@"Pin as Tab"]) ?: DPShownItem([menu itemWithTitle:@"Unpin"]);
 }
 
+// Dia 1.61 adds a "Pin" item beside "Pin as Tab" and disables both on a tab that can't be pinned, such as a new tab page.
+// The items have no identifier (they all run one callback action), so match "Pin as Tab" by title, never plain "Pin",
+// and have the check ask only that one exists.
+static BOOL DPHasPinItem(NSMenu *menu) {
+    return [menu itemWithTitle:@"Pin as Tab"] || [menu itemWithTitle:@"Unpin"];
+}
+
 static NSMenuItem *DPFindShownItem(NSMenu *menu, NSString *title) {
     for (NSMenuItem *item in menu.itemArray) {
         if (item.hidden) continue;
@@ -111,7 +118,7 @@ static NSString *DPVerifyPinTabShortcut(DPPatch *patch) {
     for (NSView *tab in DPFindViews(DPDiaTabView)) {
         if (!DPTabShown(tab)) continue;
         any = YES;
-        if (!hasPinItem && DPPinItem(DPTabContextMenu(tab))) hasPinItem = YES;
+        if (!hasPinItem && DPHasPinItem(DPTabContextMenu(tab))) hasPinItem = YES;
         NSDictionary *views = DPSwiftValue(tab, @"contentViews");
         if (![views isKindOfClass:NSDictionary.class] || views.count != 1) continue;
         NSView *contentView = views.allValues.firstObject;

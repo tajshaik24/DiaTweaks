@@ -256,6 +256,9 @@ BOOL DPShortcutMatches(NSEvent *event, DPPatch *patch) {
 @property (nonatomic, strong) DPPinTabViewModel *viewModel;
 @property (nonatomic) BOOL pinned;
 @property (nonatomic) BOOL omitPinItems;
+@property (nonatomic) BOOL menu161;     // Dia 1.61 lists "Pin" (to the dock) before "Pin as Tab"
+@property (nonatomic) BOOL cannotPin;   // 1.61 disables the pin items on a new tab page
+@property (nonatomic) NSInteger dockCalls;
 @property (nonatomic) NSInteger pinCalls;
 @property (nonatomic) NSInteger replaceCalls;
 @end
@@ -269,6 +272,9 @@ BOOL DPShortcutMatches(NSEvent *event, DPPatch *patch) {
     self.pinCalls++;
     self.pinned = YES;
 }
+- (void)dpTestDockPin:(id)sender {
+    self.dockCalls++;
+}
 - (void)dpTestUnpin:(id)sender {
     self.pinned = NO;
 }
@@ -277,6 +283,7 @@ BOOL DPShortcutMatches(NSEvent *event, DPPatch *patch) {
 }
 - (NSMenu *)menuForEvent:(NSEvent *)event {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
     if (self.omitPinItems) return menu;
     if (self.pinned) {
         NSMenuItem *unpin = [[NSMenuItem alloc] initWithTitle:@"Unpin" action:@selector(dpTestUnpin:) keyEquivalent:@""];
@@ -286,8 +293,15 @@ BOOL DPShortcutMatches(NSEvent *event, DPPatch *patch) {
         replace.target = self;
         [menu addItem:replace];
     } else {
+        if (self.menu161) {
+            NSMenuItem *dock = [[NSMenuItem alloc] initWithTitle:@"Pin" action:@selector(dpTestDockPin:) keyEquivalent:@""];
+            dock.target = self;
+            dock.enabled = !self.cannotPin;
+            [menu addItem:dock];
+        }
         NSMenuItem *pin = [[NSMenuItem alloc] initWithTitle:@"Pin as Tab" action:@selector(dpTestPin:) keyEquivalent:@""];
         pin.target = self;
+        pin.enabled = !self.cannotPin;
         [menu addItem:pin];
     }
     return menu;
@@ -645,6 +659,29 @@ static void TestPinTabShortcutURLResolutionAndVerify(void) {
     CHECK([verifyErr isEqualToString:@"can't read a tab's URL"],
           "DPVerifyPinTabShortcut fails when controller lacks webContentURL and attributesController and no script URL");
     [brokenTab removeFromSuperview];
+
+    // 6. Dia 1.61's menu has "Pin" (to the dock) before "Pin as Tab": Cmd+D runs Pin as Tab only, then unpins.
+    DPPinActiveState *active161 = [DPPinActiveState new];
+    active161.url = url160;
+    _TtC5TabUI33TabWebContentAttributesController *attrs161 = [_TtC5TabUI33TabWebContentAttributesController new];
+    attrs161.active = active161;
+    DPPinController160 *ctrl161 = [DPPinController160 new];
+    ctrl161->attributesController = attrs161;
+    ctrl161->tabID = tabID160;
+    _TtC5TabUI7TabView *tab161 = MakePinTab(tabID160, @[ paneA ], @{ paneA : MakePinContent(ctrl161) });
+    tab161.menu161 = YES;
+    [win.contentView addSubview:tab161];
+    CHECK(DPVerifyPinTabShortcut(&DPPinTabShortcut) == nil, "DPVerifyPinTabShortcut passes for Dia 1.61's Pin and Pin as Tab menu");
+    CHECK(keyMonitor(cmdD) == nil && tab161.pinCalls == 1 && tab161.dockCalls == 0 && tab161.pinned,
+          "Cmd+D runs Pin as Tab, not Dia 1.61's Pin to the dock");
+    CHECK(keyMonitor(cmdD) == nil && !tab161.pinned && tab161.dockCalls == 0, "second Cmd+D unpins on Dia 1.61");
+
+    // 7. A new tab page has both items disabled on 1.61; verify still finds them and Cmd+D does nothing.
+    tab161.cannotPin = YES;
+    CHECK(DPVerifyPinTabShortcut(&DPPinTabShortcut) == nil, "DPVerifyPinTabShortcut passes when Dia 1.61 disables the pin items");
+    CHECK(keyMonitor(cmdD) == cmdD && !tab161.pinned && tab161.pinCalls == 1 && tab161.dockCalls == 0,
+          "Cmd+D passes through when Dia 1.61 disables the pin items");
+    [tab161 removeFromSuperview];
 
     gScriptTabURLs = nil;
     gTestWindows = nil;
