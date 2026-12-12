@@ -377,6 +377,7 @@ static NSEvent *DPTyped(NSWindow *window, NSString *chars, NSEventModifierFlags 
 }
 
 static int failures;
+NSPoint DPSpotlightTopLeft(NSRect window, NSRect screen, CGFloat width, CGFloat collapsedHeight, CGFloat height);
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); failures++; } } while (0)
 
 static void DPSpin(NSTimeInterval seconds) { DPDrainMainQueue(seconds); }
@@ -1809,6 +1810,17 @@ int main(void) {
         }
         DPCommandBar.on = NO;
         DPApplyCommandBar(&DPCommandBar);
+
+        // Like Spotlight: over a full-screen window it's the screen's spot; a small window off to one side keeps it centred.
+        NSRect screen = NSMakeRect(0, 0, 2560, 1415);
+        NSPoint spot = DPSpotlightTopLeft(NSMakeRect(0, 0, 2560, 1440), screen, 600, 52, 0.3);
+        CHECK(spot.x == 980 && fabs(spot.y - (1415 - (1415 - 52) * 0.3)) < 0.01, "Spotlight position over a full-screen window is the screen's");
+        spot = DPSpotlightTopLeft(NSMakeRect(1700, 100, 800, 700), screen, 600, 52, 0.3);
+        CHECK(spot.x == 1800 && fabs(spot.y - (800 - (700 - 52) * 0.3)) < 0.01, "Spotlight position stays centred over a small window to one side");
+        spot = DPSpotlightTopLeft(NSMakeRect(2200, 300, 1000, 800), screen, 600, 52, 0.3);
+        CHECK(spot.x == 2080, "Spotlight position centres over the part of a window that's on screen");
+        spot = DPSpotlightTopLeft(NSMakeRect(3000, 300, 1000, 800), screen, 600, 52, 0.3);
+        CHECK(spot.x == 3200, "Spotlight position falls back to the window when none of it is on this screen");
 
         [[[NSUserDefaults alloc] initWithSuiteName:@"com.diapatches"] removePersistentDomainForName:DPTestSuiteName()];
         if (failures) return 1;

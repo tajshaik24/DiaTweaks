@@ -193,6 +193,14 @@ static NSView *DPCardIn(NSWindow *window) {
     return pane;
 }
 
+// Like Spotlight, but over the part of the window that's on screen: a small or off-centre window keeps the bar in its middle
+// instead of pinned to the edge nearest the screen's centre. In full screen and maximised windows that's the screen's spot.
+NSPoint DPSpotlightTopLeft(NSRect window, NSRect screen, CGFloat width, CGFloat collapsedHeight, CGFloat height) {
+    NSRect area = NSIntersectionRect(window, screen);
+    if (NSIsEmptyRect(area)) area = window;
+    return NSMakePoint(NSMidX(area) - width / 2, NSMaxY(area) - (NSHeight(area) - collapsedHeight) * height);
+}
+
 static NSRect DPBarFrame(NSView *view, NSSize size, CGFloat collapsedHeight) {
     NSString *position = DPChoice(&DPCommandBar);
     NSView *card = [position isEqual:@"page"] ? DPCardIn(view.window) : nil;
@@ -200,7 +208,7 @@ static NSRect DPBarFrame(NSView *view, NSSize size, CGFloat collapsedHeight) {
     NSRect bounds = view.bounds, screen = view.window.screen.visibleFrame, page = card ? [view convertRect:card.bounds fromView:card] : bounds;
     NSPoint origin = NSMakePoint(NSMidX(page) - size.width / 2, NSMidY(page) - collapsedHeight / 2);
     if ([position isEqual:@"macos"] && view.window.screen) {
-        NSPoint topLeft = NSMakePoint(NSMidX(screen) - size.width / 2, NSMaxY(screen) - (NSHeight(screen) - collapsedHeight) * DPTuned(DPHeightKey));
+        NSPoint topLeft = DPSpotlightTopLeft(view.window.frame, screen, size.width, collapsedHeight, DPTuned(DPHeightKey));
         origin = [view convertPoint:[view.window convertPointFromScreen:topLeft] fromView:nil];
     }
     NSRect inside = NSInsetRect(bounds, 12, 12);
