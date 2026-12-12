@@ -12,7 +12,8 @@ removes it). DIATWEAKS_COMMIT_LOG names a file in `git log` format (below) to re
 Run it with python3 -I."""
 import argparse, os, re, subprocess, sys, tempfile
 
-LOG_FORMAT = "%H%x1f%s%x1f%(trailers:key=Release-note,valueonly,separator=%x20)"
+# The body comes too, so a Release-note line still counts when a blank line cuts it off from the trailers.
+LOG_FORMAT = "%H%x1f%s%x1f%(trailers:key=Release-note,valueonly,separator=%x20)%x1f%b%x1e"
 RENAMES = {"✨ New tweaks": "New tweaks", "⚡️ Improvements": "Improvements", "🐛 Fixes": "Fixes",
            "📣 Announcement": "Announcement"}
 ORDER = ["Announcement", "New tweaks", "Improvements", "Faster", "Fixes"]
@@ -26,16 +27,25 @@ def read_log(range_):
                           capture_output=True).stdout
 
 
+def note_of(parts):
+    note = parts[2].strip() if len(parts) > 2 else ""
+    if not note and len(parts) > 3:
+        found = re.findall(r"^Release-note:[ \t]*(.+?)[ \t]*$", parts[3], re.M)
+        note = found[-1] if found else ""
+    return note
+
+
 def parse_log(raw):
     commits = []
-    for row in raw.splitlines():
-        parts = row.split("\x1f")
+    rows = raw.split("\x1e") if "\x1e" in raw else raw.splitlines()
+    for row in rows:
+        parts = row.strip("\n").split("\x1f")
         if len(parts) < 2 or not parts[1]:
             continue
         m = re.match(r"([a-z]+)(\(([^)]*)\))?!?: (.*)$", parts[1])
         kind, scope, rest = (m.group(1), m.group(3), m.group(4)) if m else ("", None, parts[1])
         commits.append({"type": kind, "scope": scope, "line": rest[:1].upper() + rest[1:],
-                        "note": (parts[2].strip() if len(parts) > 2 else "")})
+                        "note": note_of(parts)})
     return commits
 
 
@@ -102,6 +112,11 @@ def self_test():
     log += "\x1f".join(["1" * 40, "fix: keep the bar centred", ""]) + "\n"
     commits = parse_log(log)
     repo = "o/r"
+    # Real git output: records end with \x1e, and a note cut off from the trailers by a blank line still counts.
+    body = "Explains it.\n\nRelease-note: Checks find new releases at once.\n\nCo-Authored-By: X <x@y>\n"
+    real = parse_log("\x1f".join(["2" * 40, "fix(diapatch): ask again", "", body]) + "\x1e\n"
+                     + "\x1f".join(["3" * 40, "fix: tidy", "none", "Release-note: none\n"]) + "\x1e\n")
+    assert [c["note"] for c in real] == ["Checks find new releases at once.", "none"], real
     w = f"https://github.com/{repo}/wiki"
     notes = (f"## ✨ New tweaks\n\n- **[Dark Mode]({w}/Dark-Mode)**\\\n  Draw sites dark.\n"
              f"- **[No Page]({w}/No-Page)**\\\n  Nothing yet.\n\n"
