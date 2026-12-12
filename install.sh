@@ -77,6 +77,11 @@ if [ -z "${DIAPATCH_APP:-}" ] && [ ! -d /Applications/Dia.app ]; then
 fi
 dia_app=${DIAPATCH_APP:-/Applications/Dia.app}
 if [ "${DIAPATCH_SKIP_APP_CHECK:-}" != 1 ]; then
+    if [ ! -d "$dia_app" ] && [ -z "${DIAPATCH_APP:-}" ]; then
+        scripts/get-dia || die "Couldn't get Dia. Download it from https://www.diabrowser.com, move Dia.app to /Applications, and run ./install.sh again."
+        for dia_app in /Applications/Dia.app "$HOME/Applications/Dia.app"; do [ ! -d "$dia_app" ] || break; done
+        export DIAPATCH_APP=$dia_app
+    fi
     [ -d "$dia_app" ] || die "Dia isn't installed yet. Download it from https://www.diabrowser.com, move Dia.app to /Applications, and run ./install.sh again."
     archs=$(lipo -archs "$dia_app/Contents/MacOS/Dia" 2>/dev/null) || archs=
     case " $archs " in

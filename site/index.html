@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiaTweaks: small tweaks for Dia</title>
+<meta name="description" content="Small tweaks for Dia that stay in place when Dia updates, now with the full uBlock Origin.">
+<link rel="icon" href="icon.png">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --fg: #1d1d1f; --muted: #5f6368; --line: #d9dbe0; --box: #f3f4f6;
+  --accent: #0066d6; --on-accent: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161618; --fg: #f2f2f4; --muted: #a0a4ab; --line: #34363b; --box: #222326; --accent: #4da3ff; --on-accent: #06182e; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+main { max-width: 680px; margin: 0 auto; padding: 36px 24px 24px; }
+a { color: var(--accent); }
+header { display: flex; gap: 20px; align-items: center; }
+header img { width: 80px; height: 80px; flex: none; }
+h1 { margin: 0; font-size: 30px; line-height: 1.15; }
+.tagline { margin: 4px 0 0; color: var(--muted); }
+.install { margin-top: 28px; }
+.command { display: flex; gap: 8px; align-items: stretch; }
+code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.command code { flex: 1; min-width: 0; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 11px 14px; overflow-x: auto; white-space: nowrap; user-select: all; }
+button { font: inherit; font-weight: 600; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 8px; padding: 0 18px; min-width: 84px; cursor: pointer; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.install p { margin: 8px 0 0; }
+h2 { margin: 0 0 6px; font-size: 15px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 28px; }
+ol, ul { margin: 0; padding-left: 20px; }
+li + li { margin-top: 3px; }
+details { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 12px; }
+summary { cursor: pointer; font-weight: 600; }
+pre { margin: 10px 0 8px; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; overflow-x: auto; }
+details p { margin: 0; }
+nav { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.release { margin: 10px 0 0; color: var(--muted); }
+footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+@media (max-width: 560px) {
+  main { padding-top: 24px; }
+  header img { width: 56px; height: 56px; }
+  h1 { font-size: 24px; }
+  .cols { grid-template-columns: 1fr; gap: 20px; }
+  .command { flex-direction: column; }
+  .command code { white-space: normal; word-break: break-all; }
+  button { padding: 10px 18px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.png" alt="">
+    <div>
+      <h1>DiaTweaks</h1>
+      <p class="tagline">Small tweaks for Dia that stay in place when Dia updates, now with the full uBlock Origin.</p>
+    </div>
+  </header>
+
+  <section class="install">
+    <div class="command">
+      <code id="command">curl -fsSL https://tajshaik24.github.io/DiaTweaks/install | sh</code>
+      <button id="copy" type="button">Copy</button>
+    </div>
+    <p>Paste it into Terminal. It installs Dia too if you don't have it.</p>
+  </section>
+
+  <div class="cols">
+    <section>
+      <h2>What it does</h2>
+      <ol>
+        <li>Gets Dia from diabrowser.com if you don't have it.</li>
+        <li>Builds DiaTweaks on your Mac.</li>
+        <li>Patches Dia, then reopens it.</li>
+        <li>Later updates come through Dia's Settings.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>Requirements</h2>
+      <ul>
+        <li>macOS 14 or later on Apple silicon.</li>
+        <li>Apple's Command Line Tools. If they're missing, the command offers to install them; run it again when that finishes.</li>
+      </ul>
+    </section>
+  </div>
+
+  <details>
+    <summary>Other ways to install</summary>
+    <pre>git clone --depth 1 https://github.com/tajshaik24/DiaTweaks.git ~/DiaTweaks
+~/DiaTweaks/install.sh</pre>
+    <p>Or <a href="https://github.com/tajshaik24/DiaTweaks/releases/latest">download a release</a> from GitHub.</p>
+  </details>
+
+  <nav>
+    <a href="https://github.com/tajshaik24/DiaTweaks/wiki">Wiki</a>
+    <a href="https://github.com/tajshaik24/DiaTweaks">GitHub</a>
+    <a href="https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original">How this fork differs</a>
+  </nav>
+  <p class="release" id="release" hidden></p>
+
+  <footer>DiaTweaks isn't made by The Browser Company. Dia is downloaded from Dia's own site, diabrowser.com.</footer>
+</main>
+<script>
+(function () {
+  var button = document.getElementById('copy');
+  var timer;
+  button.addEventListener('click', function () {
+    var text = document.getElementById('command').textContent;
+    var done = function () {
+      button.textContent = 'Copied';
+      clearTimeout(timer);
+      timer = setTimeout(function () { button.textContent = 'Copy'; }, 1800);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { selectCommand(); });
+    } else {
+      selectCommand();
+    }
+  });
+  function selectCommand() {
+    var range = document.createRange();
+    range.selectNodeContents(document.getElementById('command'));
+    var selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  fetch('https://api.github.com/repos/tajshaik24/DiaTweaks/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+    .then(function (release) {
+      var date = new Date(release.published_at);
+      if (!release.tag_name || isNaN(date)) return;
+      var link = document.createElement('a');
+      link.href = release.html_url;
+      link.textContent = release.tag_name;
+      var line = document.getElementById('release');
+      line.append('Latest release: ', link, ', ' + date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }));
+      line.hidden = false;
+    })
+    .catch(function () {});
+})();
+</script>
+</body>
+</html>

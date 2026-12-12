@@ -89,7 +89,17 @@ Turn them on and off in **Dia → Settings → Patches**, or with the `diatweaks
 
 ## Install
 
-1. Put Dia in your Applications folder.
+Paste this into Terminal, or copy it from the [download page](https://tajshaik24.github.io/DiaTweaks/):
+
+```sh
+curl -fsSL https://tajshaik24.github.io/DiaTweaks/install | sh
+```
+
+Dia isn't installed? The installer downloads it from diabrowser.com. It also asks macOS for Apple's developer tools if they're missing; run the command again when that finishes.
+
+Prefer to run it from a clone?
+
+1. Put Dia in your Applications folder, or skip this and let the installer download it.
 2. Install Apple's developer tools: `xcode-select --install`
 3. Paste this into Terminal:
 

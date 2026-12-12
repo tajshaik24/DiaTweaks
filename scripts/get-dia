@@ -1,0 +1,174 @@
+#!/bin/sh
+# Downloads Dia from The Browser Company's own update feed when it isn't installed, checks that it is the official
+# build, and puts it in /Applications (or ~/Applications). Never touches a Dia that is already there.
+# Used by install.sh and by site/install. No sudo.
+#
+#   scripts/get-dia [--dry-run] [--self-test]
+#
+# DIATWEAKS_BOOTSTRAP_APPS=DIR   look in and install into DIR only (tests)
+# DIATWEAKS_DIA_FEED=URL|PATH    read this feed instead of Dia's (tests)
+# DIATWEAKS_BOOTSTRAP_DRY_RUN=1  same as --dry-run
+set -eu
+
+team=S6N382Y83G
+bundle_id=company.thebrowser.dia
+feed_url=https://releases.diabrowser.com/BoostBrowser-updates.xml
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+# dotted_ge A B: A >= B for versions like 14.0 or 26.1.2
+dotted_ge() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        na = split(a, x, "."); nb = split(b, y, "."); n = na > nb ? na : nb
+        for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) exit 0; if (p < q) exit 1 }
+        exit 0 }'
+}
+
+# feed_pick FILE MACOS: prints "build<TAB>version<TAB>url<TAB>size" for the newest stable build this macOS can run.
+# Stable means no sparkle:channel, as diapatch reads it; delta updates are skipped.
+feed_pick() {
+    feed=$1 system=$2
+    count=$(xmllint --xpath 'count(//*[local-name()="item"])' "$feed" 2>/dev/null) || return 1
+    best=
+    i=1
+    while [ "$i" -le "${count%.*}" ]; do
+        item="(//*[local-name()=\"item\"])[$i]"
+        i=$((i + 1))
+        q() { xmllint --xpath "string($item/$1)" "$feed" 2>/dev/null || true; }
+        [ -z "$(q '*[local-name()="channel"]')" ] || continue
+        min=$(q '*[local-name()="minimumSystemVersion"]')
+        [ -z "$min" ] || dotted_ge "$system" "$min" || continue
+        url=$(q 'enclosure[@url and not(@*[local-name()="deltaFrom"])][1]/@url')
+        build=$(q '*[local-name()="version"]')
+        case $build in ''|*[!0-9]*) continue ;; esac
+        [ -n "$url" ] || continue
+        [ -z "$best" ] || [ "$build" -gt "${best%%	*}" ] || continue
+        version=$(q '*[local-name()="shortVersionString"]')
+        size=$(q 'enclosure[@url and not(@*[local-name()="deltaFrom"])][1]/@length')
+        best=$(printf '%s\t%s\t%s\t%s' "$build" "${version:-$build}" "$url" "$size")
+    done
+    [ -n "$best" ] || return 1
+    printf '%s\n' "$best"
+}
+
+# verify_official APP: Dia's bundle ID, a valid signature, The Browser Company's team and Apple's notarization.
+verify_official() {
+    app=$1
+    id=$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null) || id=
+    [ "$id" = "$bundle_id" ] || { echo "it isn't Dia (bundle ID '$id')" >&2; return 1; }
+    details=$(codesign -dv "$app" 2>&1) || { echo "it isn't signed" >&2; return 1; }
+    case "
+$details
+" in
+        *"
+TeamIdentifier=$team
+"*) ;;
+        *) echo "it isn't signed by The Browser Company (team $team)" >&2; return 1 ;;
+    esac
+    codesign --verify --deep --strict -R "=anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app" 2>&1 \
+        || { echo "its signature doesn't verify" >&2; return 1; }
+    spctl --assess --type execute "$app" 2>&1 || { echo "macOS doesn't accept it (not notarized)" >&2; return 1; }
+}
+
+existing_dia() {
+    if [ -n "${DIATWEAKS_BOOTSTRAP_APPS:-}" ]; then
+        [ -d "$DIATWEAKS_BOOTSTRAP_APPS/Dia.app" ] && printf '%s\n' "$DIATWEAKS_BOOTSTRAP_APPS/Dia.app"
+        return 0
+    fi
+    for found in /Applications/Dia.app "$HOME/Applications/Dia.app"; do
+        [ ! -d "$found" ] || { printf '%s\n' "$found"; return 0; }
+    done
+    mdfind "kMDItemCFBundleIdentifier == \"$bundle_id\"" 2>/dev/null | grep -v -e /.Trash/ | head -n 1 || true
+}
+
+install_dir() {
+    if [ -n "${DIATWEAKS_BOOTSTRAP_APPS:-}" ]; then printf '%s\n' "$DIATWEAKS_BOOTSTRAP_APPS"
+    elif [ -w /Applications ]; then printf '%s\n' /Applications
+    else printf '%s\n' "$HOME/Applications"
+    fi
+}
+
+get_dia() {
+    dry=${DIATWEAKS_BOOTSTRAP_DRY_RUN:-}
+    have=$(existing_dia)
+    if [ -n "$have" ]; then
+        say "Dia is already installed ($have)."
+        return 0
+    fi
+    say "Dia isn't installed. Downloading it from diabrowser.com..."
+    system=$(sw_vers -productVersion 2>/dev/null) || system=14.0
+    feed=${DIATWEAKS_DIA_FEED:-$feed_url}
+    work=$(mktemp -d "${TMPDIR:-/tmp}/diatweaks-dia.XXXXXX") || die "couldn't make a temporary folder."
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 130' INT TERM HUP
+    curl -fsSL --max-time 60 "$feed" -o "$work/feed.xml" || die "couldn't read Dia's update feed ($feed). Check your internet connection and try again."
+    pick=$(feed_pick "$work/feed.xml" "$system") || die "Dia's update feed has no stable build for macOS $system."
+    version=$(printf '%s' "$pick" | cut -f2)
+    url=$(printf '%s' "$pick" | cut -f3)
+    case $url in https://*) ;; *) die "Dia's update feed gave an address that isn't https ($url)." ;; esac
+    dir=$(install_dir)
+    say "Latest Dia: $version"
+    if [ -n "$dry" ]; then
+        say "Dry run: would download $url,"
+        say "check it is signed by The Browser Company ($team) and notarized, and move it to $dir/Dia.app."
+        return 0
+    fi
+    curl -fL --progress-bar "$url" -o "$work/Dia.zip" || die "couldn't download Dia from $url."
+    mkdir "$work/unpacked"
+    ditto -x -k "$work/Dia.zip" "$work/unpacked" || die "couldn't unpack the Dia download."
+    app="$work/unpacked/Dia.app"
+    [ -d "$app" ] || die "the Dia download has no Dia.app inside."
+    say "Checking the download is the real Dia..."
+    check=$(verify_official "$app" 2>&1) || die "the download isn't an official Dia, so it wasn't installed: $check"
+    say "Verified: signed by The Browser Company ($team) and notarized."
+    mkdir -p "$dir"
+    [ ! -e "$dir/Dia.app" ] || die "$dir/Dia.app appeared while downloading; left it alone."
+    mv "$app" "$dir/Dia.app" || die "couldn't move Dia to $dir."
+    say "Installed Dia $version in $dir."
+}
+
+self_test() {
+    here=$(cd "$(dirname "$0")" && pwd)
+    fixture="$here/../tests/fixtures/dia-feed.xml"
+    t=$(mktemp -d "${TMPDIR:-/tmp}/get-dia-test.XXXXXX")
+    trap 'rm -rf "$t"' EXIT
+    fails=0
+    ok() { if [ "$2" = "$3" ]; then :; else echo "FAIL: $1: got '$2', want '$3'" >&2; fails=$((fails + 1)); fi; }
+
+    pick=$(feed_pick "$fixture" 15.0) || pick=
+    ok "newest stable build" "$(printf '%s' "$pick" | cut -f1)" 93049
+    ok "enclosure url" "$(printf '%s' "$pick" | cut -f3)" https://releases.diabrowser.com/release/Dia-1.61.0-93049.zip
+    ok "feed version" "$(printf '%s' "$pick" | cut -f2)" "1.61.0 (93049)"
+    # A Mac too old for every build gets none; a feed with only an Early Birds item gets none.
+    if feed_pick "$fixture" 10.15 >/dev/null; then ok "old macOS" picked none; fi
+    sed 's|<minimumSystemVersion|<channel xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">early</channel><minimumSystemVersion|' \
+        "$fixture" > "$t/early.xml"
+    if feed_pick "$t/early.xml" 15.0 >/dev/null; then ok "channel items skipped" picked none; fi
+
+    # An app that isn't signed by The Browser Company is refused.
+    if verify_official /System/Applications/Calculator.app >/dev/null 2>&1; then ok "Team ID mismatch" accepted refused; fi
+
+    # A Dia that's already there is left alone and nothing is downloaded (the feed address is unreachable).
+    mkdir -p "$t/apps/Dia.app" && echo keep > "$t/apps/Dia.app/marker"
+    out=$(DIATWEAKS_BOOTSTRAP_APPS="$t/apps" DIATWEAKS_DIA_FEED=file:///nonexistent "$0" 2>&1) || ok "existing Dia run" failed ok
+    ok "existing Dia untouched" "$(cat "$t/apps/Dia.app/marker")" keep
+    ok "existing Dia listing" "$(ls "$t/apps")" Dia.app
+    case $out in *"already installed"*) ;; *) ok "existing Dia message" "$out" "already installed" ;; esac
+
+    # A dry run reads the feed and changes nothing.
+    mkdir "$t/empty"
+    out=$(DIATWEAKS_BOOTSTRAP_APPS="$t/empty" DIATWEAKS_DIA_FEED="file://$fixture" "$0" --dry-run 2>&1) || ok "dry run" failed ok
+    ok "dry run touches nothing" "$(ls -A "$t/empty")" ""
+    case $out in *"Dia-1.61.0-93049.zip"*) ;; *) ok "dry run names the download" "$out" "...Dia-1.61.0-93049.zip..." ;; esac
+
+    [ "$fails" -eq 0 ] || exit 1
+    echo "get-dia self-test passed"
+}
+
+case ${1:-} in
+    --self-test) self_test ;;
+    --dry-run) DIATWEAKS_BOOTSTRAP_DRY_RUN=1 get_dia ;;
+    '') get_dia ;;
+    *) echo "Usage: get-dia [--dry-run] [--self-test]" >&2; exit 2 ;;
+esac

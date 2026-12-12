@@ -135,6 +135,19 @@ check-merge-leftovers:
 check: check-merge-leftovers
 .PHONY: check-merge-leftovers
 
+# The install page's bootstrap and the Dia downloader: syntax, shellcheck when it's installed, get-dia's own tests
+# (feed parsing, Team ID mismatch, an existing Dia left alone, a dry run that changes nothing), and a dry run of the
+# bootstrap in an empty home folder. No network, and not your Dia.
+check-site:
+	@for f in site/install scripts/get-dia; do sh -n "$$f" || exit 1; done
+	@if command -v shellcheck >/dev/null; then shellcheck -s sh site/install scripts/get-dia; else echo "shellcheck isn't installed; skipped"; fi
+	scripts/get-dia --self-test
+	@t=$$(mktemp -d) && HOME=$$t DIATWEAKS_BOOTSTRAP_DIR=$$t/DiaTweaks sh site/install --dry-run -y | grep -q 'would clone' \
+		&& [ -z "$$(ls -A $$t)" ] && echo "bootstrap dry run touched nothing"
+
+check: check-site
+.PHONY: check-site
+
 check-tidy-release-notes:
 	python3 -I scripts/tidy-release-notes --self-test
 

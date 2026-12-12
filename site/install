@@ -1,0 +1,72 @@
+#!/bin/sh
+# Installs DiaTweaks (and Dia, if it isn't there). Run it with:
+#   curl -fsSL https://tajshaik24.github.io/DiaTweaks/install | sh
+# Options (after `sh -s --`): -y|--yes (never ask), --dry-run (print the plan, change nothing), --only-dia.
+# Environment: DIATWEAKS_BOOTSTRAP_DRY_RUN=1, DIATWEAKS_BOOTSTRAP_APPS=DIR (look for and put Dia in DIR),
+# DIATWEAKS_BOOTSTRAP_DIR=DIR (clone here instead of ~/DiaTweaks), DIATWEAKS_BOOTSTRAP_REPO=URL (clone this instead).
+# The work is in a function called on the last line, so a download cut off halfway runs nothing.
+
+diatweaks_bootstrap() {
+    set -eu
+    repo=${DIATWEAKS_BOOTSTRAP_REPO:-https://github.com/tajshaik24/DiaTweaks.git}
+    dir=${DIATWEAKS_BOOTSTRAP_DIR:-$HOME/DiaTweaks}
+    dry=${DIATWEAKS_BOOTSTRAP_DRY_RUN:-}
+    yes= only_dia=
+    for arg in "$@"; do
+        case $arg in
+            -y|--yes) yes=-y ;;
+            --dry-run) dry=1 ;;
+            --only-dia) only_dia=1 ;;
+            *) printf 'Usage: curl -fsSL https://tajshaik24.github.io/DiaTweaks/install | sh -s -- [-y] [--dry-run]\n' >&2; return 2 ;;
+        esac
+    done
+    fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+    plan() { if [ -n "$dry" ]; then printf 'Dry run: would %s\n' "$*"; fi; }
+
+    [ "$(uname -s)" = Darwin ] || fail "DiaTweaks is for macOS."
+    [ "$(uname -m)" = arm64 ] || fail "DiaTweaks needs a Mac with Apple silicon (this one is $(uname -m))."
+    macos=$(sw_vers -productVersion 2>/dev/null) || macos=0
+    [ "${macos%%.*}" -ge 14 ] 2>/dev/null || fail "DiaTweaks needs macOS 14 or later (this Mac is on macOS $macos)."
+    [ "$(id -u)" -ne 0 ] || fail "Run this as yourself, without sudo. DiaTweaks installs into your home folder."
+
+    if [ -z "${DEVELOPER_DIR:-}" ] && ! xcode-select -p >/dev/null 2>&1; then
+        if [ -n "$dry" ]; then plan "ask macOS to install the Command Line Tools (xcode-select --install) and stop"
+        else
+            xcode-select --install >/dev/null 2>&1 || true
+            printf '%s\n' "DiaTweaks needs Apple's Command Line Tools. A macOS window just opened to install them." \
+                "When it finishes, run this command again."
+            exit 1
+        fi
+    fi
+
+    if [ -n "$dry" ] && [ ! -d "$dir/.git" ]; then
+        plan "clone $repo into $dir"
+        plan "get Dia from diabrowser.com if it isn't in /Applications or ~/Applications"
+        [ -n "$only_dia" ] || plan "run $dir/install.sh $yes"
+        return 0
+    fi
+
+    if [ -e "$dir" ] && [ ! -w "$dir" ]; then
+        fail "$dir isn't yours to write to. Run: sudo chown -R \"\$USER\" $dir, then run this again."
+    elif [ -d "$dir/.git" ]; then
+        if [ -n "$dry" ]; then plan "update $dir"; else
+            echo "Updating $dir..."
+            git -C "$dir" pull --ff-only -q || fail "$dir has local changes or can't fast-forward. Move it aside (mv $dir $dir.old) and run this again."
+        fi
+    elif [ -e "$dir" ]; then
+        fail "$dir already exists but isn't a git clone. Move it aside (mv $dir $dir.old) and run this again."
+    else
+        echo "Downloading DiaTweaks to $dir..."
+        git clone --depth 1 -q "$repo" "$dir" || fail "couldn't download DiaTweaks from $repo."
+    fi
+
+    "$dir/scripts/get-dia" || exit 1
+    [ -z "$only_dia" ] || return 0
+    [ -z "$dry" ] || { plan "run $dir/install.sh $yes"; return 0; }
+    echo "Installing DiaTweaks..."
+    # Piped from curl, stdin is this script; give install.sh the keyboard back so it can ask about Rust.
+    if [ -z "$yes" ] && { : </dev/tty; } 2>/dev/null; then exec "$dir/install.sh" </dev/tty; fi
+    exec "$dir/install.sh" $yes
+}
+
+diatweaks_bootstrap "$@"

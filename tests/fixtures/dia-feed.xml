@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:_xmlns="xmlns" _xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" _xmlns:dc="http://purl.org/dc/elements/1.1/">
+    
+    <channel>
+        
+        <title>New Version Available</title>
+        
+        <description>There&#39;s a new version available</description>
+        
+        <language>en</language>
+        
+        <item>
+            
+            <title>New Version Available</title>
+            
+            <description>&lt;p&gt;Dia 1.61.0 brings smoother navigation and richer connected tools.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Auto-Archive Inactive Tabs More Frequently.&lt;/strong&gt; Keep tab clutter under control with automatic archiving every two hours and an optional eight-hour threshold..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Animate Peek Expansion into Tabs and Split Views.&lt;/strong&gt; Smoother transitions make it easier to follow content as Peek expands into a tab or split view..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Navigate Between Spaces in Top Bar Mode.&lt;/strong&gt; Click the Space dots to switch between Spaces without using the keyboard..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Close and Delete Open Pinned and Favorite Tabs.&lt;/strong&gt; Remove open pinned or favorite tabs in one action to simplify tab cleanup..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Undo for Automatically Created Link Rules.&lt;/strong&gt; A clear undo control makes it easier to reverse automatic Link Rules when moving tabs between profiles..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Control YouTube Playback from Tab Previews.&lt;/strong&gt; Manage YouTube and YouTube Music playback without switching tabs..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Improved Tool Connections, GitHub Live Groups, and Brief Source Links.&lt;/strong&gt; More reliable connections, clearer errors, better Live Groups, and accurate source links make connected workflows feel smoother..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Asana Can Now Read Inbox Notifications.&lt;/strong&gt; Quickly catch up on unread Asana notifications and work updates..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Trello Automatic Tools Available to All.&lt;/strong&gt; Query Trello boards and cards in Chat with Trello tools, now broadly available..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Hide Draft Pull Requests in Live PR Groups.&lt;/strong&gt; Focus on ready-to-review work by optionally hiding draft pull requests while keeping them available by default..&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Dia Upgraded to Chromium M159.&lt;/strong&gt; A current browsing engine keeps Dia&#39;s web foundation up to date across Mac and Windows..&lt;/li&gt;&lt;/ul&gt;</description>
+            
+            <pubdate>Dec 10, 2026 at 12:10:35 AM</pubdate>
+            
+            <version xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">93049</version>
+            
+            <shortVersionString xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">1.61.0 (93049)</shortVersionString>
+            
+            <minimumSystemVersion xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">14.0</minimumSystemVersion>
+            
+            <enclosure url="https://releases.diabrowser.com/release/Dia-1.61.0-93049.zip" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:version="93049" sparkle:shortVersionString="1.61.0 (93049)" length="797092769" type="application/octet-stream" sparkle:edSignature="UCaLgLa4uwkWd2SuFyuTJxlnvK0SDnAfrdz8pEcyRqjhT7+UEqwUcdprQVA3pDwatOSBz7CNM32OhPJCeNUXCQ=="></enclosure>
+            
+            <deltas xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">
+                
+                <enclosure url="https://releases.diabrowser.com/release/Dia-from-92169-to-93049.delta" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:deltaFrom="92169" length="88740946" type="application/octet-stream" sparkle:edSignature="lzEAMFdUtznqqmA6Sx8HcyxckWMpLJRJDghIw2jJa1YmqXqSswFdUCEOAR4rub7bCURLskorhNbvmyP9nh3NDQ=="></enclosure>
+                
+                <enclosure url="https://releases.diabrowser.com/release/Dia-from-91664-to-93049.delta" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:deltaFrom="91664" length="92613238" type="application/octet-stream" sparkle:edSignature="LT9OAy/YHnueSJPEvT5xKNgciD4+EXOhtwl9gYOyDzMAOk1FGrdihjab8aIuPv2ZX5Tmc4F+9u3MF8m1K9dkBg=="></enclosure>
+                
+                <enclosure url="https://releases.diabrowser.com/release/Dia-from-91529-to-93049.delta" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:deltaFrom="91529" length="158631182" type="application/octet-stream" sparkle:edSignature="NB/2nw7omXBjqZxc8zAokNd5xrMsEoapBbkasYkK6Qq/6TiB2FinYbX6ucAQyphEHazmMgKI74kAuxgMgMXMAg=="></enclosure>
+            
+            </deltas>
+        
+        </item>
+        
+        <item>
+            
+            <title>New Version Available</title>
+            
+            <description>&lt;p&gt;Dia 1.60.1 keeps tabs and videos in check, brings images and PDFs to Chat, and adds search for Asana, ClickUp and GitLab&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Close Empty New Tab Pages with Escape. Press Escape to quickly close an empty new tab page.&lt;/li&gt;&lt;li&gt;Navigate Between Spaces with the Mouse in Top Bar Mode. Click the Space dots to switch between Spaces without using the keyboard.&lt;/li&gt;&lt;li&gt;Keep Videos Visible with Automatic Picture-in-Picture. Videos and live meetings move into picture-in-picture when Dia is fully covered, then return to the tab when you come back.&lt;/li&gt;&lt;li&gt;Refresh Calendar Previews While Dia Is Active. See new and edited calendar events sooner as previews refresh when Dia gains focus and while it remains active.&lt;/li&gt;&lt;li&gt;Display Google Images in Chat. See Google Images alongside Chat answers for richer visual results.&lt;/li&gt;&lt;li&gt;Save Websites as PDFs from Chat. Ask Chat to save any website as a PDF so it is easier to keep and share.&lt;/li&gt;&lt;li&gt;Search Asana Projects, Tasks, and Milestones. Find Asana projects, tasks, comments, and subtasks to uncover overdue work and understand milestone blockers.&lt;/li&gt;&lt;li&gt;Search ClickUp Tasks, Docs, and Workspace Updates. Search across ClickUp work and updates to catch up quickly and identify blockers.&lt;/li&gt;&lt;li&gt;Search GitLab Issues, Merge Requests, and Pipelines. Find GitLab development work across issues, merge requests, repository files, releases, and pipelines.&lt;/li&gt;&lt;/ul&gt;</description>
+            
+            <pubdate>Dec 3, 2026 at 12:18:55 PM</pubdate>
+            
+            <version xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">92169</version>
+            
+            <shortVersionString xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">1.60.1 (92169)</shortVersionString>
+            
+            <minimumSystemVersion xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">14.0</minimumSystemVersion>
+            
+            <enclosure url="https://releases.diabrowser.com/release/Dia-1.60.1-92169.zip" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:version="92169" sparkle:shortVersionString="1.60.1 (92169)" length="765644174" type="application/octet-stream" sparkle:edSignature="3t5/taqwvRIkOMtEkqK4jFH2MTlmMqNYQ8klY79b1s5K9lKjWfPV0XeY+BMRgNGx9GeUzOzv97+cIe7M/kHGAw=="></enclosure>
+            
+            <deltas xmlns="http://www.andymatuschak.org/xml-namespaces/sparkle">
+                
+                <enclosure url="https://releases.diabrowser.com/release/Dia-from-91664-to-92169.delta" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:deltaFrom="91664" length="38914718" type="application/octet-stream" sparkle:edSignature="NJiAdGtKoPIu0+yoa+PSYLMAqwF/SGKk5oVdBFHNBkpyzOl76VQDT1I2A5lR6BrDPiQ9OVAc5DdtTB2+B8LJDg=="></enclosure>
+                
+                <enclosure url="https://releases.diabrowser.com/release/Dia-from-91529-to-92169.delta" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:deltaFrom="91529" length="105958930" type="application/octet-stream" sparkle:edSignature="MJSamwVXVqqpeybnsIybd6FuJrufE3WPM65fio2w1F735kPQc6XbPd+irc8YShwtqeZzjXbYPM5KiBDdfzs2Cg=="></enclosure>
+                
+                <enclosure url="https://releases.diabrowser.com/release/Dia-from-91403-to-92169.delta" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" sparkle:deltaFrom="91403" length="105937486" type="application/octet-stream" sparkle:edSignature="B8lspHCUmcKq3CTwBZRgWjGiQ+RDZ1TpZ5YBkYCR2eDeSOmLxCCMXz7zvFDj/aBoGUeMaASi5s/pnl4kL/AJDg=="></enclosure>
+            
+            </deltas>
+        
+        </item>
+    
+    </channel>
+
+</rss>
