@@ -596,6 +596,8 @@ static NSString *diaFeed(void) {
 
 // Settings asks about updates every time it opens, and `diatweaks update-dia` asks twice in a row.
 static const NSTimeInterval kFeedCacheAge = 300;
+// A check someone asked for (update, self-update, check --fresh) always asks again; the saved answer is for Dia's own background checks.
+static BOOL gFresh;
 
 static NSString *feedCachePath(void) { return [gCache stringByAppendingPathComponent:@"feed.plist"]; }
 
@@ -604,7 +606,7 @@ static NSString *cachedFeed(NSString *url) {
     NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:feedCachePath()];
     NSDate *savedAt = saved[@"saved"];
     if (![saved[@"url"] isEqual:url] || ![saved[@"text"] isKindOfClass:NSString.class] || ![savedAt isKindOfClass:NSDate.class]) return nil;
-    return -savedAt.timeIntervalSinceNow < kFeedCacheAge ? saved[@"text"] : nil;
+    return !gFresh && -savedAt.timeIntervalSinceNow < kFeedCacheAge ? saved[@"text"] : nil;
 }
 
 static void rememberFeed(NSString *url, NSString *text) {
@@ -663,7 +665,7 @@ static NSDictionary *cachedTweaks(NSString *key) {
     NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:tweaksCachePath()];
     NSDate *savedAt = saved[@"saved"];
     if (![saved[@"key"] isEqual:key] || ![saved[@"release"] isKindOfClass:NSDictionary.class] || ![savedAt isKindOfClass:NSDate.class]) return nil;
-    return -savedAt.timeIntervalSinceNow < kFeedCacheAge ? saved[@"release"] : nil;
+    return !gFresh && -savedAt.timeIntervalSinceNow < kFeedCacheAge ? saved[@"release"] : nil;
 }
 
 static void rememberTweaks(NSString *key, NSDictionary *release) {
@@ -1307,6 +1309,7 @@ static const char kUsage[] =
     "                   install what's staged once PID and Dia have quit, then reopen Dia; --dia or --tweaks limits it,\n"
     "                   and only --tweaks installs a staged DiaTweaks release over a source build\n"
     "  check --json     what's installed, available and staged for Dia and DiaTweaks\n"
+    "  check --fresh    the same, without reusing an answer from the last 5 minutes\n"
     "  repair           remove the macOS download mark (com.apple.quarantine) from DiaPatches' files and the patched Dia\n"
     "  set-icon         use the icon chosen in the App Icon tweak\n"
     "  uninstall [--wait PID] [--relaunch] [--purge]\n"
@@ -1379,7 +1382,7 @@ int main(int argc, const char *argv[]) {
         if ([command isEqualToString:@"local"]) return localCommand(argc, argv) ? 0 : 1;
         NSArray<NSString *> *allowed = @{
             @"install" : @[ @"--relaunch" ], @"build" : @[], @"repair" : @[], @"set-icon" : @[], @"update" : @[], @"self-update" : @[], @"status" : @[ @"--json" ],
-            @"apply" : @[ @"--wait", @"--relaunch", @"--dia", @"--tweaks" ], @"check" : @[ @"--json" ], @"uninstall" : @[ @"--wait", @"--relaunch", @"--purge" ],
+            @"apply" : @[ @"--wait", @"--relaunch", @"--dia", @"--tweaks" ], @"check" : @[ @"--json", @"--fresh" ], @"uninstall" : @[ @"--wait", @"--relaunch", @"--purge" ],
         }[command];
         NSMutableSet<NSString *> *flags = [NSMutableSet set];
         pid_t pid = 0;
@@ -1394,6 +1397,7 @@ int main(int argc, const char *argv[]) {
             return help ? 0 : 2;
         }
         if (env("DIAPATCH_NO_RELAUNCH")) [flags removeObject:@"--relaunch"];
+        gFresh = [@[ @"update", @"self-update" ] containsObject:command] || [flags containsObject:@"--fresh"];
         if ([command isEqualToString:@"status"]) return status([flags containsObject:@"--json"]) ? 0 : 1;
         if ([command isEqualToString:@"check"]) return checkUpdates() ? 0 : 1;
 

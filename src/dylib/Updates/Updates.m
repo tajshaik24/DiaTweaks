@@ -103,6 +103,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 @implementation DPUpdates {
     NSMutableDictionary<NSString *, NSMutableArray *> *_whenDownloaded;
     NSMutableArray *_checked, *_recheck;
+    BOOL _freshNext;
     NSMutableDictionary<NSString *, NSString *> *_failed;
     NSString *_unpatchable;
     NSTimer *_progress;
@@ -135,7 +136,9 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
     if (_checking) return;
     _checking = YES;
     [self changed];
-    DPRunCLI(@[@"check", @"--json"], ^(NSString *output) {
+    NSArray *command = _freshNext ? @[@"check", @"--json", @"--fresh"] : @[@"check", @"--json"];
+    _freshNext = NO;
+    DPRunCLI(command, ^(NSString *output) {
         NSData *json = [output dataUsingEncoding:NSUTF8StringEncoding];
         id raw = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
         NSMutableDictionary *parsed = nil;
@@ -168,6 +171,13 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
             [self check:nil];
         }
     });
+}
+
+- (void)checkNow:(void (^)(void))done {
+    _freshNext = YES;
+    // A check already running may have reused a saved answer, so run another once it ends.
+    if (_checking) [_recheck addObject:[done ?: ^{} copy]];
+    else [self check:done];
 }
 
 - (void)checkAutomatically:(void (^)(void))done {
@@ -327,7 +337,7 @@ static void DPInstallDownloaded(DPUpdates *updates, NSArray<NSString *> *parts) 
 
 static void DPShowUpdateAlert(void) {
     DPUpdates *updates = DPUpdates.shared;
-    [updates check:^{
+    [updates checkNow:^{
         NSMutableArray<NSString *> *parts = [NSMutableArray new], *names = [NSMutableArray new];
         for (NSString *part in DPParts()) {
             BOOL staged = [updates staged:part];

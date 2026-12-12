@@ -208,6 +208,11 @@ static void testFeedCache(NSString *dir) {
     rememberFeed(url, @"<rss/>");
     expect([cachedFeed(url) isEqual:@"<rss/>"], @"a feed is reused by the next status or update, not fetched twice");
     expect(!cachedFeed(@"https://example.com/release-candidate/BoostBrowser-updates.xml"), @"another channel isn't served the cached feed");
+    gFresh = YES;
+    expect(!cachedFeed(url), @"update, self-update and check --fresh fetch the feed again within 5 minutes");
+    rememberFeed(url, @"<rss version=\"2\"/>");
+    gFresh = NO;
+    expect([cachedFeed(url) isEqual:@"<rss version=\"2\"/>"], @"a fresh fetch replaces the saved feed for the next background check");
     [@{ @"url" : url, @"text" : @"<rss/>", @"saved" : [NSDate dateWithTimeIntervalSinceNow:-(kFeedCacheAge + 1)] }
         writeToFile:feedCachePath() atomically:YES];
     expect(!cachedFeed(url), @"an old feed is fetched again");
@@ -226,6 +231,9 @@ static void testTweaksCache(NSString *dir) {
     expect(!cachedTweaks(key), @"nothing is cached in tweaks.plist before the first check");
     rememberTweaks(key, release);
     expect([cachedTweaks(key) isEqual:release], @"tweaks.plist reuses a fresh release within 5 minutes");
+    gFresh = YES;
+    expect(!cachedTweaks(key), @"update, self-update and check --fresh ask for the latest release again within 5 minutes");
+    gFresh = NO;
     expect(!cachedTweaks(@"https://github.com/JaceThings/DiaTweaks/releases/latest?other"), @"another key isn't served the cached release");
     [@{ @"key" : key, @"release" : release, @"saved" : [NSDate dateWithTimeIntervalSinceNow:-(kFeedCacheAge + 1)] }
         writeToFile:tweaksCachePath() atomically:YES];
