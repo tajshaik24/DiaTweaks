@@ -2,6 +2,7 @@
 #import <mach-o/fat.h>
 #import <mach-o/loader.h>
 #import <sys/stat.h>
+#import <sys/xattr.h>
 #import "IconCatalog.h"
 
 #define main diapatch_main
@@ -658,6 +659,65 @@ static void testShield(void) {
     signal(SIGHUP, SIG_DFL);
 }
 
+static void markDownloaded(NSString *path) {
+    const char mark[] = "0083;5f5e1000;Safari;";
+    setxattr(path.fileSystemRepresentation, "com.apple.quarantine", mark, strlen(mark), 0, XATTR_NOFOLLOW);
+}
+
+static void testQuarantine(NSString *dir) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *tree = [dir stringByAppendingPathComponent:@"quarantine/DiaPatches"];
+    NSString *nested = [tree stringByAppendingPathComponent:@"bin/deep"];
+    [files createDirectoryAtPath:nested withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *dylib = [tree stringByAppendingPathComponent:@"DiaPatches.dylib"], *tool = [nested stringByAppendingPathComponent:@"diatweaks"];
+    NSString *link = [tree stringByAppendingPathComponent:@"link"], *outside = [dir stringByAppendingPathComponent:@"quarantine/outside"];
+    [@"x" writeToFile:dylib atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [@"x" writeToFile:tool atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [@"x" writeToFile:outside atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [files createSymbolicLinkAtPath:link withDestinationPath:outside error:NULL];
+    expect(!DPTreeHasQuarantine(tree), @"a clean tree has no download mark");
+    expect(DPStripQuarantineTree(tree) == 0, @"stripping a clean tree touches nothing");
+    markDownloaded(tool);
+    markDownloaded(nested);
+    markDownloaded(outside);
+    expect(DPHasQuarantine(tool) && DPTreeHasQuarantine(tree), @"a mark deep in the tree is found");
+    expect(DPStripQuarantineTree(tree) == 2, @"the marked file and folder are stripped");
+    expect(!DPHasQuarantine(tool) && !DPHasQuarantine(nested) && !DPTreeHasQuarantine(tree), @"the whole tree is clean afterwards");
+    expect(DPHasQuarantine(outside), @"a symlink isn't followed out of the tree");
+    markDownloaded(dylib);
+    expect(unquarantine(dylib) && !DPHasQuarantine(dylib), @"unquarantine clears a single file");
+    expect(unquarantine([dir stringByAppendingPathComponent:@"quarantine/missing"]), @"unquarantine ignores a missing path");
+
+    // diapatch repairs the DiaPatches folder and a patched Dia, and leaves the official Dia alone.
+    NSString *oldHome = gHome, *oldApp = gApp;
+    gHome = tree;
+    gApp = [dir stringByAppendingPathComponent:@"quarantine/Dia.app"];
+    NSString *contents = [gApp stringByAppendingPathComponent:@"Contents"], *executable = [contents stringByAppendingPathComponent:@"MacOS/Dia"];
+    [files createDirectoryAtPath:executable.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+    [@{ @"CFBundleExecutable" : @"Dia" } writeToFile:[contents stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
+    [@"x" writeToFile:executable atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    markDownloaded(tool);
+    markDownloaded(executable);
+    expect(quarantinedFiles(NULL), @"a marked DiaPatches file is reported");
+    expect(repairQuarantine() && !DPHasQuarantine(tool), @"repair clears DiaPatches' files");
+    expect(DPHasQuarantine(executable) && !quarantinedFiles(NULL), @"the official Dia keeps its mark and isn't reported");
+    [@{ @"CFBundleExecutable" : @"Dia", @"DiaPatches" : @YES } writeToFile:[contents stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
+    expect(quarantinedFiles(NULL), @"a marked patched Dia is reported");
+    expect(repairQuarantine() && !DPHasQuarantine(executable) && !quarantinedFiles(NULL), @"repair clears the patched Dia");
+    // The dylib the "Not Opened" alert moved to the Bin comes back, still marked, and then loses the mark.
+    NSString *bin = [dir stringByAppendingPathComponent:@"quarantine/Bin"];
+    [files createDirectoryAtPath:bin withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *trashed = [bin stringByAppendingPathComponent:@"DiaPatches 2.dylib"];
+    [@"x" writeToFile:trashed atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    markDownloaded(trashed);
+    [files removeItemAtPath:dylib error:NULL];
+    setenv("DIAPATCH_TRASH", bin.fileSystemRepresentation, 1);
+    expect(repairQuarantine() && exists(dylib) && !exists(trashed) && !DPHasQuarantine(dylib), @"repair restores DiaPatches.dylib from the Bin and clears its mark");
+    unsetenv("DIAPATCH_TRASH");
+    gHome = oldHome;
+    gApp = oldApp;
+}
+
 int main(void) {
     @autoreleasepool {
         gCommand = "test";
@@ -684,6 +744,7 @@ int main(void) {
         testShield();
         testRememberedDia(dir);
         testRegistersAfterSwap(dir);
+        testQuarantine(dir);
         removeTree(dir);
     }
     if (!gFailures) puts("all diapatch checks passed");

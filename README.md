@@ -172,6 +172,19 @@ Patching Dia changes what protects it:
 </details>
 
 <details>
+<summary><strong>macOS says "Apple could not verify 'DiaPatches.dylib' is free of malware"</strong></summary>
+
+macOS marks files that come from a browser download, and Dia's own downloads, with `com.apple.quarantine`, and refuses to load an unnotarized file that carries the mark. Clear it with this one line in Terminal, then reopen Dia:
+
+```sh
+xattr -dr com.apple.quarantine "$HOME/Library/Application Support/DiaPatches"
+```
+
+Don't use **Open Anyway** in System Settings: it only clears the mark on that one file, and the next file macOS stops on shows the same alert. If you clicked **Move to Bin**, run `~/DiaTweaks/install.sh` (or `diapatch install` if you still have it) and the dylib comes back from the Bin or is built again. If you installed from a folder you downloaded in a browser, `install.sh` clears the mark from that folder too. `diapatch status` shows `quarantined yes` while any file still has the mark, and `diapatch repair`, `diapatch install` and `diapatch apply` remove it.
+
+</details>
+
+<details>
 <summary><strong>How does it work?</strong></summary>
 
 It keeps an untouched copy of Dia and makes a second copy that loads a small add-on. The add-on changes parts of Dia while it runs. When Dia updates, DiaTweaks patches the new version the same way.
