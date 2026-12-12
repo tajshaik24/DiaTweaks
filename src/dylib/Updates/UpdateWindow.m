@@ -542,17 +542,22 @@ NSString *DPReleaseNotesMarkdown(NSArray<NSDictionary *> *releases, NSString *pa
     return pageURL.length ? [NSString stringWithFormat:@"No release notes.\n\n[Release Notes](%@)", pageURL] : @"No release notes.";
 }
 
+// Loading (no answer yet) is blank; the fallback only appears once the fetch has finished empty or failed.
+NSString *DPOfferNotesMarkdown(NSArray<NSDictionary *> *releases, BOOL failed, NSString *installed, NSString *latest, NSString *pageURL) {
+    if (!releases && !failed) return @"";
+    if (!releases) return DPReleaseNotesMarkdown(@[], pageURL);
+    return DPReleaseNotesMarkdown(DPReleasesBetween(releases, installed, latest), pageURL);
+}
+
 - (void)loadNotesFor:(NSArray<NSString *> *)parts {
     NSMutableArray<NSString *> *sections = [NSMutableArray new];
     for (NSString *part in parts) {
         id url = DPUpdates.shared.found[part][@"releaseNotes"];
         NSString *page = [url isKindOfClass:NSString.class] ? url : nil;
         NSString *markdown;
-        if ([part isEqual:DPTweaks] && _releases) {
+        if ([part isEqual:DPTweaks]) {
             id latest = DPUpdates.shared.found[part][@"latest"];
-            markdown = DPReleaseNotesMarkdown(DPReleasesBetween(_releases, DPInstalledText(part), [latest isKindOfClass:NSString.class] ? latest : nil), page);
-        } else if ([part isEqual:DPTweaks] && !_releasesFailed) {
-            markdown = page ? [NSString stringWithFormat:@"[Release Notes](%@)", page] : @"";
+            markdown = DPOfferNotesMarkdown(_releases, _releasesFailed, DPInstalledText(part), [latest isKindOfClass:NSString.class] ? latest : nil, page);
         } else {
             // Dia publishes its notes on a web page, not as text.
             markdown = DPReleaseNotesMarkdown(@[], page);

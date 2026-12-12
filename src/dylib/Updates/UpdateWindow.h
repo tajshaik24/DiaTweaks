@@ -43,6 +43,7 @@ NSArray<NSDictionary *> *DPReleasesBetween(NSArray<NSDictionary *> *releases, NS
 // The Markdown the offer shows for those releases: each under its version when there is more than one, "No release notes."
 // and a "Release Notes" link when none has a body.
 NSString *DPReleaseNotesMarkdown(NSArray<NSDictionary *> *releases, NSString *pageURL);
+NSString *DPOfferNotesMarkdown(NSArray<NSDictionary *> *releases, BOOL failed, NSString *installed, NSString *latest, NSString *pageURL);
 
 void DPInstallUpdateMenuItem(void);
 

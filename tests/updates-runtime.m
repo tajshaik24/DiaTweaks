@@ -413,6 +413,13 @@ int main(void) {
         NSString *spanning = DPReleaseNotesMarkdown(between, @"https://example.test/tweaks");
         expect([spanning hasPrefix:@"# v1.2.4.5\n\nfive"] && [spanning containsString:@"# v1.2.4.3\n\nthree"] && ![spanning containsString:@"two"], @"several releases each sit under their version");
         expect([DPReleaseNotesMarkdown(@[ all[0] ], nil) isEqual:@"five"], @"one release shows its body alone");
+        {
+            NSArray *one = @[ @{ @"tag_name" : @"v1.2.4.5", @"body" : @"five" } ];
+            expect([DPOfferNotesMarkdown(nil, NO, @"v1.2.4.4", @"v1.2.4.5", @"https://example.test/tweaks") isEqual:@""], @"while loading the notes are blank, with no fallback text or link");
+            expect([DPOfferNotesMarkdown(one, NO, @"v1.2.4.4", @"v1.2.4.5", @"https://example.test/tweaks") isEqual:@"five"], @"loaded notes show the body");
+            expect([DPOfferNotesMarkdown(@[], NO, @"v1.2.4.4", @"v1.2.4.5", @"https://example.test/tweaks") hasPrefix:@"No release notes."], @"loaded but empty shows the fallback");
+            expect([DPOfferNotesMarkdown(nil, YES, @"v1.2.4.4", @"v1.2.4.5", @"https://example.test/tweaks") isEqual:@"No release notes.\n\n[Release Notes](https://example.test/tweaks)"], @"a failed fetch shows the fallback and the link");
+        }
         expect([DPReleaseNotesMarkdown(@[], @"https://example.test/tweaks") isEqual:@"No release notes.\n\n[Release Notes](https://example.test/tweaks)"], @"no notes reads No release notes. with a link to the page");
         expect([DPReleaseNotesMarkdown(@[ @{ @"tag_name" : @"v9", @"body" : @"  " } ], nil) isEqual:@"No release notes."], @"a blank body counts as no notes");
 
