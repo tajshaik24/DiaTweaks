@@ -743,3 +743,12 @@ clean:
 	rm -rf build cli/target
 
 .PHONY: all check clean test patch
+
+build/ublock-mv2: tests/ublock-mv2.m src/dylib/Patches/UBlockOrigin/MV2.m src/dylib/Patches/UBlockOrigin/UBlockOrigin.h | build
+	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -o $@ $<
+
+check-ublock-mv2: build/ublock-mv2
+	build/ublock-mv2
+
+check: check-ublock-mv2
+.PHONY: check-ublock-mv2
