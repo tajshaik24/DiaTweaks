@@ -39,6 +39,8 @@ from the original, and the fork adds these on top:
   beside the window buttons.
 - **Dark Mode for Websites** — [draws light websites dark](https://github.com/tajshaik24/DiaTweaks/wiki/Dark-Mode-for-Websites)
   with Chromium's own dark mode for pages, whatever Dia's appearance. Under **Page** in Settings; it takes a relaunch.
+- **Ardia app icon** — [Ardia](https://github.com/ardia-browser/ardia)'s painted hills, as a choice in **App Icon**
+  under Dia, with its own dark and tinted versions. Used under the Apache License 2.0.
 - **Fixes** — Google Meet calls no longer reload when ⌘T opens the command bar, Dia no longer stacks two command
   bars in a window or crashes on a stale one, it no longer aborts building its menus, Hide New Tab Logo works on
   Dia 1.58, and updates set to install on quit really do.
