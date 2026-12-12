@@ -766,3 +766,12 @@ check-ublock-mv2: build/ublock-mv2
 
 check: check-ublock-mv2
 .PHONY: check-ublock-mv2
+
+build/dark-mode-for-websites: tests/dark-mode-for-websites.m src/dylib/StdPatch/Extensions.m src/dylib/Patches/DarkModeForWebsites/DarkModeForWebsites.m $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
+	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/dark-mode-for-websites.m $(S_HOOK) $(S_VIEWS)
+
+check-dark-mode-for-websites: build/dark-mode-for-websites
+	build/dark-mode-for-websites
+
+check: check-dark-mode-for-websites
+.PHONY: check-dark-mode-for-websites
