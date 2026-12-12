@@ -1,5 +1,7 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    path::Path,
+    time::{Duration, Instant},
     fmt::Display,
     io::{self, IsTerminal, Write},
 };
@@ -7,7 +9,10 @@ use std::{
 use anyhow::{Error, Result};
 use cliclack::{Theme, ThemeState};
 
-use crate::signals::{self, Cancelled};
+use crate::{
+    progress::Follow,
+    signals::{self, Cancelled},
+};
 
 pub struct Ui {
     pub interactive: bool,
@@ -125,7 +130,7 @@ impl Ui {
             bar.start(&label);
             bar
         });
-        Spinner { bar, label }
+        Spinner { bar, label, follow: RefCell::new(None) }
     }
 
     pub fn proceed(&self, question: impl Display) -> Result<bool> {
@@ -225,9 +230,40 @@ fn complain(message: impl Display) {
 pub struct Spinner {
     bar: Option<cliclack::ProgressBar>,
     label: String,
+    follow: RefCell<Option<(Follow, Instant)>>,
 }
 
 impl Spinner {
+    /// Shows the steps diapatch reports for the run it's about to do: on a terminal as the spinner's message, otherwise
+    /// as lines.
+    pub fn follow(&self, support: &Path) {
+        if self.bar.is_none() && self.follow.borrow().is_none() {
+            say(&self.label);
+        }
+        *self.follow.borrow_mut() = Some((Follow::new(support), Instant::now()));
+    }
+
+    /// Called while waiting for the child.
+    pub fn tick(&self) {
+        let mut follow = self.follow.borrow_mut();
+        let Some((follow, polled)) = follow.as_mut() else { return };
+        if polled.elapsed() < Duration::from_millis(200) {
+            return;
+        }
+        *polled = Instant::now();
+        let lines = follow.poll();
+        match &self.bar {
+            Some(bar) => {
+                if let Some(status) = follow.latest.as_ref().and_then(|progress| progress.status()) {
+                    if !lines.is_empty() {
+                        bar.set_message(status);
+                    }
+                }
+            }
+            None => lines.into_iter().for_each(say),
+        }
+    }
+
     pub fn set_message(&self, message: impl Display) {
         if let Some(bar) = &self.bar {
             bar.set_message(message);

@@ -112,6 +112,7 @@ pub fn run(
                 stopped = true;
             }
         }
+        spinner.tick();
         thread::sleep(Duration::from_millis(50));
     };
     let mut bytes = Vec::new();

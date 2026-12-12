@@ -28,6 +28,9 @@ for arg in "$@"; do
     esac
 done
 
+steps=5
+step() { printf 'Step %s of %s: %s\n' "$1" "$steps" "$2"; }
+
 if [ "$(id -u)" -eq 0 ] && [ "${DIATWEAKS_ALLOW_ROOT:-}" != 1 ]; then
     die "Don't run install.sh with sudo — it installs into your own home folder. Run ./install.sh as yourself."
 fi
@@ -43,6 +46,7 @@ stopped() {
 trap 'rm -rf "$incoming"' EXIT
 trap stopped INT TERM HUP
 
+step 1 'Checking this Mac'
 macos=$(sw_vers -productVersion 2>/dev/null) || macos=
 case ${macos%%.*} in
     ''|*[!0-9]*) ;;
@@ -88,7 +92,7 @@ if [ -n "$(find "$repo" -xattrname com.apple.quarantine -print -quit 2>/dev/null
     xattr -dr com.apple.quarantine "$repo" 2>/dev/null || true
 fi
 
-echo "Building DiaTweaks..."
+step 2 'Building DiaTweaks'
 make -s -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 rust_min=88
@@ -116,6 +120,7 @@ confirm() {
 install_rustup() { curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal; }
 
 cli=
+step 3 'Building the diatweaks command'
 if [ -f cli/Cargo.toml ]; then
     # First, so a fresh rustup cargo beats an older Homebrew or system one.
     PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
@@ -146,6 +151,7 @@ if [ -f cli/Cargo.toml ]; then
     fi
 fi
 
+step 4 'Installing DiaTweaks'
 rm -rf "$incoming"
 mkdir -p "$incoming" "$support/bin"
 cp build/diapatch build/DiaPatches.dylib build/patches.json ${cli:+"$cli"} "$incoming/"
@@ -186,4 +192,5 @@ fi
 
 # diapatch inherits the ignored signals, so a Ctrl-C can't stop it halfway through swapping Dia.app.
 trap '' INT TERM HUP
-"$support/bin/diapatch" install --relaunch
+step 5 'Patching Dia and reopening it'
+"$support/bin/diapatch" install --relaunch --progress

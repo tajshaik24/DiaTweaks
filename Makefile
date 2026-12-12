@@ -566,6 +566,15 @@ check-settings-cleanup: build/settings-cleanup
 check: check-settings-cleanup
 .PHONY: check-settings-cleanup
 
+build/progress: tests/progress.m src/diapatch/Progress.m src/diapatch/Progress.h | build
+	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/diapatch -framework Foundation -o $@ tests/progress.m src/diapatch/Progress.m
+
+check-progress: build/progress
+	build/progress
+
+check: check-progress
+.PHONY: check-progress
+
 build/abi-kvc-kvo-swift.o: src/dylib/Commands/GroupTabs/Selection.swift tests/abi-kvc-kvo-swift.swift | build
 	swiftc $(SWIFTFLAGS) -emit-object -o $@ $^
 
@@ -684,6 +693,7 @@ check: check-delete-profile-menu
 
 check: build/diapatch build/diapatch-tests build/group-tabs build/mouse-back-forward build/vertical-tab-glow build/split-client-hello build/peek-cursor build/link-key build/peek-tabs build/peek-chat build/safe-mode build/pause build/hook-table build/updates-runtime build/settings-preview build/runtime-guards build/tidy-tabs build/drag-offset build/small-tab-shape build/toolbar-permission build/launch-flags build/little-dia-stack build/little-dia-profile build/little-dia-over build/little-dia-focus build/tracking build/hide-toolbar-settle build/command-bar-swap build/command-bar-spare build/tab-titles build/show-address-field build/destination-toggle-engine-name build/hide-chat-button build/class-lookup build/hide-connect-app-prompt build/hide-peek-url-bar build/hide-ntp-prompts build/open-sidebar-instantly build/ai-history-search build/native-messaging build/diapatch-passkeys build/passkeys-origin build/app-icon-signing build/little-dia-route build/little-dia-tab-links build/little-dia-tab-links-dia160 build/chat-card build/peek-lifecycle build/hide-toolbar-off build/hide-toolbar-focus-bookmarks build/little-dia-launcher build/pinned-cmd-click build/command-bar-lifecycle build/window-patches build/pinned-tab-close-button build/pinned-split-close build/sidebar-tab-bugs build/unload-tab build/unload-tab-dia160 build/profile-color-picker build/profile-emoji build/historical-regressions build/abi-kvc-kvo build/view-reuse-layout build/combinatorial-stability build/local-tweaks build/patches.json
 	tests/tweaks-update
+	tests/progress-run
 	build/diapatch-tests
 	build/group-tabs
 	build/tidy-tabs

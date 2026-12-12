@@ -74,6 +74,10 @@ static void writeStubCLI(NSString *path, NSString *script) {
     chmod(path.fileSystemRepresentation, 0755);
 }
 
+static BOOL hasButton(NSView *root, NSString *title) {
+    return DPFindView(root, ^BOOL(NSView *v) { return [v isKindOfClass:NSButton.class] && [((NSButton *)v).title isEqual:title]; }) != nil;
+}
+
 static BOOL hasLabelText(NSView *root, NSString *needle) {
     return DPFindView(root, ^BOOL(NSView *v) {
         return [v isKindOfClass:NSTextField.class] && [((NSTextField *)v).stringValue containsString:needle];
@@ -220,6 +224,39 @@ int main(void) {
         DPSoftwareUpdateView *emptyNotesView = [[DPSoftwareUpdateView alloc] initWithFrame:NSMakeRect(0, 0, 560, 400)];
         expect(!hasLabelText(emptyNotesView, @"Release Notes"), @"empty releaseNotes string does not render broken Release Notes link");
         pumpUntil(^BOOL { return !updates.checking; }, 5);
+
+        // Software Update page: one primary action per state, and a download that shows what diapatch reports.
+        expect(hasButton(emptyNotesView, @"Update") && !hasButton(emptyNotesView, @"Download") && !hasButton(emptyNotesView, @"Update Now"),
+               @"an available update has one primary action, Update");
+        NSString *progressFile = DPSupport(@"progress.json");
+        expect([updates run:DPTweaks] == nil, @"no progress file means no run");
+        NSDictionary *running = @{ @"version" : @1, @"run" : @"r", @"command" : @"self-update", @"pid" : @(getpid()), @"state" : @"running", @"step" : @"download",
+                                   @"steps" : @[ @{ @"id" : @"check", @"doing" : @"Checking for updates" }, @{ @"id" : @"download", @"doing" : @"Downloading" } ],
+                                   @"fraction" : @0.25, @"bytesDone" : @12300000, @"bytesTotal" : @48000000 };
+        [[NSJSONSerialization dataWithJSONObject:running options:0 error:nil] writeToFile:progressFile atomically:YES];
+        NSDictionary *tweaksRun = [updates run:DPTweaks];
+        expect([tweaksRun[@"doing"] isEqual:@"Downloading"] && [tweaksRun[@"detail"] isEqual:@"12.3 MB of 48.0 MB"] && fabs([tweaksRun[@"fraction"] doubleValue] - 12.3 / 48) < 1e-9,
+               @"a running download reports its step, bytes and fraction");
+        expect([updates run:DPDia] == nil, @"another part's run isn't shown for this part");
+        expect(fabs([updates progress:DPTweaks] - 12.3 / 48) < 1e-9, @"the page's bar follows the reported fraction");
+        NSMutableDictionary *dead = [running mutableCopy];
+        dead[@"pid"] = @(getpid() + 3000000);
+        [[NSJSONSerialization dataWithJSONObject:dead options:0 error:nil] writeToFile:progressFile atomically:YES];
+        expect([updates run:DPTweaks] == nil, @"a run whose process is gone isn't shown");
+        NSMutableDictionary *done = [running mutableCopy];
+        done[@"state"] = @"failed";
+        [[NSJSONSerialization dataWithJSONObject:done options:0 error:nil] writeToFile:progressFile atomically:YES];
+        expect([updates run:DPTweaks] == nil, @"a finished run isn't shown");
+        [[NSJSONSerialization dataWithJSONObject:running options:0 error:nil] writeToFile:progressFile atomically:YES];
+        [updates download:DPTweaks then:nil];
+        DPSoftwareUpdateView *workingView = [[DPSoftwareUpdateView alloc] initWithFrame:NSMakeRect(0, 0, 560, 400)];
+        expect(hasLabelText(workingView, @"Downloading…") && hasLabelText(workingView, @"12.3 MB of 48.0 MB"),
+               @"a download shows the step in words and 12.3 MB of 48.0 MB");
+        expect(DPFindView(workingView, ^BOOL(NSView *v) {
+            return [v isKindOfClass:NSProgressIndicator.class] && !((NSProgressIndicator *)v).indeterminate && fabs(((NSProgressIndicator *)v).doubleValue - 12.3 / 48) < 0.01;
+        }) != nil, @"a download shows a determinate bar at the reported fraction");
+        [[NSFileManager defaultManager] removeItemAtPath:progressFile error:nil];
+        pumpUntil(^BOOL { return !updates.checking && ![updates downloading:DPTweaks]; }, 5);
 
         writeStubCLI(cli, [NSString stringWithFormat:@"#!/bin/sh\necho \"$*\" >> \"%@\"\nsleep 0.2\nprintf '{\"dia\":null,\"tweaks\":{\"latest\":\"v1.2.0\",\"available\":true}}'\n", logFile]);
         [@"" writeToFile:logFile atomically:YES encoding:NSUTF8StringEncoding error:nil];

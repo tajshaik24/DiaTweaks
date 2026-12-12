@@ -25,6 +25,7 @@ pub fn run(env: &Env, ui: &Ui) -> Result<()> {
     }
 
     let spinner = ui.spinner("Downloading the latest DiaTweaks");
+    spinner.follow(&env.support);
     let download =
         spinner.check(diapatch.run(&["self-update"], OnInterrupt::StopDownloads, &spinner))?;
     if signals::interrupted() {
@@ -34,6 +35,7 @@ pub fn run(env: &Env, ui: &Ui) -> Result<()> {
         return Err(spinner.fail(download.failure("Couldn't update DiaTweaks.", 3, &env.support)));
     }
     let download_note = download.output.trim().lines().last().map(str::to_owned);
+    spinner.follow(&env.support);
     let done = spinner.check(diapatch.run(
         &["apply", "--tweaks"],
         OnInterrupt::Finish(FINISHING),
@@ -57,6 +59,7 @@ pub fn run(env: &Env, ui: &Ui) -> Result<()> {
     }
 
     let spinner = ui.spinner("Patching Dia and reopening it");
+    spinner.follow(&env.support);
     let done = spinner.check(diapatch.run(
         &["install", "--relaunch"],
         OnInterrupt::Finish(FINISHING),

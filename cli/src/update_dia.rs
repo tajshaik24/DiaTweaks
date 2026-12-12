@@ -79,6 +79,7 @@ fn download(env: &Env, ui: &Ui, diapatch: &Diapatch, latest: &str) -> Result<Str
     let spinner = ui.spinner(format_args!(
         "Downloading and patching Dia {latest}. This can take a few minutes"
     ));
+    spinner.follow(&env.support);
     let done = spinner.check(diapatch.run(&["update"], OnInterrupt::StopDownloads, &spinner))?;
     let staged = (done.status.success() || signals::interrupted())
         .then(|| {
@@ -111,6 +112,7 @@ fn install(env: &Env, ui: &Ui, diapatch: &Diapatch, ready: &str) -> Result<()> {
     }
     if !dia::is_running(&env.app) {
         let spinner = ui.spinner(format_args!("Installing Dia {ready}"));
+        spinner.follow(&env.support);
         let done =
             spinner.check(diapatch.run(&["apply"], OnInterrupt::Finish(FINISHING), &spinner))?;
         if !done.status.success() {
@@ -135,6 +137,7 @@ fn install(env: &Env, ui: &Ui, diapatch: &Diapatch, ready: &str) -> Result<()> {
     }
     let spinner = ui.spinner(format_args!("Relaunching Dia to install {ready}"));
     spinner.check(dia::quit(&env.app))?;
+    spinner.follow(&env.support);
     let done = spinner.check(diapatch.run(
         &["apply", "--relaunch"],
         OnInterrupt::Finish(FINISHING),

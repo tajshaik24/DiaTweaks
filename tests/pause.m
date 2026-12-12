@@ -75,6 +75,7 @@ void DPRunCLI(NSArray<NSString *> *args, void (^completion)(NSString *output)) {
 - (void)installAndRelaunch:(NSArray<NSString *> *)parts {}
 - (void)pretend:(NSString *)part {}
 - (void)stopPretending {}
+- (NSDictionary *)run:(NSString *)part { return nil; }
 @end
 
 static const char *DPTestDylib;

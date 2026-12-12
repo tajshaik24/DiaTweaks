@@ -27,10 +27,23 @@ static NSTask *DPCLITask(NSArray<NSString *> *args) {
     return task;
 }
 
-static BOOL DPLaunchCLI(NSArray<NSString *> *args) {
+static BOOL DPLaunchCLIWithEnvironment(NSArray<NSString *> *args, NSDictionary<NSString *, NSString *> *environment) {
     NSTask *task = DPCLITask(args);
+    if (environment) {
+        NSMutableDictionary *merged = [NSProcessInfo.processInfo.environment mutableCopy];
+        [merged addEntriesFromDictionary:environment];
+        task.environment = merged;
+    }
     task.standardOutput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
     return [task launchAndReturnError:nil];
+}
+
+static BOOL DPLaunchCLI(NSArray<NSString *> *args) { return DPLaunchCLIWithEnvironment(args, nil); }
+
+static NSString *DPBytes(double count) {
+    if (count < 1e6) return [NSString stringWithFormat:@"%.0f KB", count / 1e3];
+    if (count < 1e9) return [NSString stringWithFormat:@"%.1f MB", count / 1e6];
+    return [NSString stringWithFormat:@"%.2f GB", count / 1e9];
 }
 
 static NSDictionary *DPUpdateEntry(NSDictionary *found, NSString *part) {
@@ -101,6 +114,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 }
 
 @implementation DPUpdates {
+    BOOL _pretendFailure;
     NSMutableDictionary<NSString *, NSMutableArray *> *_whenDownloaded;
     NSMutableArray *_checked, *_recheck;
     BOOL _freshNext;
@@ -230,8 +244,32 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 - (BOOL)failed:(NSString *)part { return _failed[part] != nil; }
 - (NSString *)failure:(NSString *)part { return _failed[part].length ? _failed[part] : nil; }
 
+- (NSDictionary *)run:(NSString *)part {
+    if ([_pretend[part] isKindOfClass:NSDate.class]) {
+        double fraction = MIN(-[_pretend[part] timeIntervalSinceNow] / 3, 1), total = [part isEqual:DPDia] ? 704038560 : 960161;
+        return @{ @"doing" : fraction < 1 ? @"Downloading" : @"Verifying the download", @"fraction" : @(fraction),
+                  @"detail" : [NSString stringWithFormat:@"%@ of %@", DPBytes(fraction * total), DPBytes(total)] };
+    }
+    NSData *data = [NSData dataWithContentsOfFile:DPSupport(@"progress.json")];
+    id raw = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![raw isKindOfClass:NSDictionary.class] || ![raw[@"version"] isEqual:@1] || ![raw[@"state"] isEqual:@"running"]) return nil;
+    if (![raw[@"command"] isEqual:[part isEqual:DPDia] ? @"update" : @"self-update"]) return nil;
+    int pid = [raw[@"pid"] intValue];
+    if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) return nil;
+    NSArray *steps = [raw[@"steps"] isKindOfClass:NSArray.class] ? raw[@"steps"] : @[];
+    NSDictionary *active = nil;
+    for (NSDictionary *step in steps)
+        if ([step isKindOfClass:NSDictionary.class] && [step[@"id"] isEqual:raw[@"step"]]) active = step;
+    double total = [raw[@"bytesTotal"] doubleValue], done = [raw[@"bytesDone"] doubleValue];
+    NSString *detail = total > 0 ? [NSString stringWithFormat:@"%@ of %@", DPBytes(done), DPBytes(total)]
+        : done > 0 ? DPBytes(done) : active ? [NSString stringWithFormat:@"Step %lu of %lu", (unsigned long)[steps indexOfObject:active] + 1, (unsigned long)steps.count] : @"";
+    return @{ @"doing" : active[@"doing"] ?: @"Working", @"detail" : detail, @"fraction" : total > 0 ? @(MIN(done / total, 1)) : @(-1) };
+}
+
 - (double)progress:(NSString *)part {
     if ([_pretend[part] isKindOfClass:NSDate.class]) return MIN(-[_pretend[part] timeIntervalSinceNow] / 3, 1);
+    NSDictionary *run = [self run:part];
+    if (run) return [run[@"fraction"] doubleValue];
     static NSString *cacheDir;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -276,7 +314,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
     [_whenDownloaded removeObjectForKey:part];
     [self stopTickingIfIdle];
     if (_pretend[part]) {
-        _pretend[part] = @"staged";
+        _pretend[part] = _failed[part] ? @"available" : @"staged";
         [self changed];
         for (void (^block)(void) in waiting) block();
     } else {
@@ -289,18 +327,30 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 
 - (void)tick {
     for (NSString *part in _pretend.allKeys)
-        if ([_pretend[part] isKindOfClass:NSDate.class] && [self progress:part] >= 1) [self finishDownload:part];
+        if ([_pretend[part] isKindOfClass:NSDate.class] && [self progress:part] >= (_pretendFailure ? 0.6 : 1)) {
+            if (_pretendFailure) _failed[part] = @"Couldn’t reach releases.diabrowser.com. Check your internet connection.";
+            [self finishDownload:part];
+        }
     [self changed];
 }
 
 - (void)installAndRelaunch:(NSArray<NSString *> *)parts {
+    // Dia quits while diapatch installs, so diapatch shows its own window until Dia is back.
     NSMutableArray *args = [NSMutableArray arrayWithObject:@"apply"];
+    BOOL pretended = NO;
     for (NSString *part in parts) {
-        if (_pretend[part]) [_pretend removeObjectForKey:part];
-        else [args addObject:[part isEqual:DPDia] ? @"--dia" : @"--tweaks"];
+        if (_pretend[part]) {
+            [_pretend removeObjectForKey:part];
+            pretended = YES;
+        } else [args addObject:[part isEqual:DPDia] ? @"--dia" : @"--tweaks"];
     }
-    if (args.count > 1) DPHandOffAndQuit(args);
-    else [self changed];
+    if (args.count > 1) DPHandOffAndQuit([args arrayByAddingObject:@"--window"]);
+    else {
+        // A pretended install only walks the steps: Dia stays open and nothing changes.
+        if (pretended) DPLaunchCLIWithEnvironment(@[@"apply", @"--dry-run", @"--relaunch", @"--window"],
+                                                  _pretendFailure ? @{ @"DIAPATCH_DRY_RUN_FAIL" : @"install" } : nil);
+        [self changed];
+    }
 }
 
 - (void)pretend:(NSString *)part {
@@ -379,6 +429,8 @@ static void DPInstallOnQuit(void) {
     NSMutableArray *args = [NSMutableArray arrayWithObjects:@"apply", @"--wait", @(getpid()).stringValue, nil];
     if (dia) [args addObject:@"--dia"];
     if (tweaks) [args addObject:@"--tweaks"];
+    // The person quit Dia on purpose and nothing reopens it, so a window only appears if the install fails.
+    [args addObject:@"--window-on-failure"];
     DPLaunchCLI(args);
 }
 

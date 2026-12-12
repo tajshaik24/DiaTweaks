@@ -31,9 +31,14 @@ extern NSNotificationName const DPUpdatesDidChangeNotification;
 - (BOOL)failed:(NSString *)part;
 - (NSString *)failure:(NSString *)part;
 - (double)progress:(NSString *)part;
+// What diapatch reports for this part's download, from DiaPatches/progress.json: @"doing" (the step in plain words),
+// @"detail" ("12.3 MB of 48.0 MB" or "Step 2 of 5") and @"fraction" (-1 when unknown). nil when nothing is running.
+- (NSDictionary *)run:(NSString *)part;
 - (void)download:(NSString *)part then:(void (^)(void))done;
 - (void)installAndRelaunch:(NSArray<NSString *> *)parts;
 
 - (void)pretend:(NSString *)part;
 - (void)stopPretending;
+// The next pretend download fails partway, and installing a pretended update shows the progress window with a failure.
+@property (nonatomic) BOOL pretendFailure;
 @end

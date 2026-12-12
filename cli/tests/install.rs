@@ -188,7 +188,7 @@ fn needs_an_apple_silicon_dia() {
     installer.stub("lipo", "echo x86_64 arm64");
     let output = installer.run(&[]);
     assert_eq!(output.status.code(), Some(97), "{}", stderr(&output));
-    assert!(String::from_utf8_lossy(&output.stdout).ends_with("Building DiaTweaks...\nmake-ran\n"));
+    assert!(String::from_utf8_lossy(&output.stdout).ends_with("Step 2 of 5: Building DiaTweaks\nmake-ran\n"));
 }
 
 #[test]

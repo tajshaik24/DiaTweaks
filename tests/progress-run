@@ -1,0 +1,42 @@
+#!/bin/sh
+# Checks that diapatch's --dry-run walks a run's steps, writes DiaPatches/progress.json for it, prints the steps with
+# --progress, and reports a failure, all without changing Dia. Run after make.
+set -eu
+cd "$(dirname "$0")/.."
+diapatch=$PWD/build/diapatch
+[ -x "$diapatch" ] || { echo "$diapatch is missing: run make first" >&2; exit 1; }
+temporary=$(mktemp -d "${TMPDIR:-/tmp}/progress-run-test.XXXXXX")
+trap 'rm -rf "$temporary"' EXIT
+mkdir -p "$temporary/home" "$temporary/Dia.app"
+export DIAPATCH_HOME=$temporary/home DIAPATCH_APP=$temporary/Dia.app DIAPATCH_DRY_RUN_PACE=0
+failures=0
+check() { if ! "$@"; then echo "FAIL $*" >&2; failures=$((failures + 1)); fi; }
+field() { /usr/bin/plutil -extract "$1" raw -o - "$DIAPATCH_HOME/progress.json"; }
+
+out=$("$diapatch" update --dry-run --progress)
+check test "$(field state)" = done
+check test "$(field command)" = update
+check test "$(field steps.4.state)" = done
+check test "$(field steps.4.id)" = sign
+case $out in *"[2/5] Downloading"*"100%  48.0 MB of 48.0 MB"*"[5/5] Signing"*) ;; *) echo "FAIL --progress output: $out" >&2; failures=$((failures + 1)) ;; esac
+
+out=$("$diapatch" self-update --dry-run)
+check test "$(field steps.2.id)" = verify
+case $out in *"[1/"*) echo "FAIL steps printed without --progress" >&2; failures=$((failures + 1)) ;; esac
+
+DIAPATCH_DRY_RUN_FAIL=install "$diapatch" apply --dry-run --relaunch --dia 2>"$temporary/err" && { echo "FAIL a failing step exits 0" >&2; failures=$((failures + 1)); }
+check test "$(field state)" = failed
+check test "$(field steps.0.state)" = failed
+check test "$(field steps.1.state)" = pending
+grep -q "installing failed" "$temporary/err" || { echo "FAIL the failure isn't on stderr" >&2; failures=$((failures + 1)); }
+check test "$(field error)" != ""
+
+DIAPATCH_DRY_RUN=1 "$diapatch" install --relaunch >/dev/null
+check test "$(field steps.0.id)" = build
+check test "$(field steps.2.id)" = install
+check test "$(field steps.3.id)" = relaunch
+[ ! -e "$temporary/home/staged" ] && [ ! -e "$temporary/home/pristine" ] || { echo "FAIL a dry run changed DiaPatches" >&2; failures=$((failures + 1)); }
+ls "$temporary/home" | grep -q tmp && { echo "FAIL temporary files left" >&2; failures=$((failures + 1)); } || true
+
+[ "$failures" -eq 0 ] && echo "all progress-run checks passed"
+exit "$failures"

@@ -9,6 +9,7 @@ mod manifest;
 mod menu;
 mod pause;
 mod prefs;
+mod progress;
 mod restore;
 mod signals;
 mod status;

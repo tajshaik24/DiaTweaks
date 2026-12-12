@@ -5,8 +5,10 @@
 #import "LaunchServices.h"
 #import "Quarantine.h"
 #import "Passkeys.h"
+#import "Progress.h"
 #import "Passwords.h"
 #import "TweakPrefs.h"
+#import "Window.h"
 #include <dlfcn.h>
 #include <libproc.h>
 #include <mach-o/loader.h>
@@ -28,7 +30,8 @@ static NSString *const kDiaReleaseNotes = @"https://www.diabrowser.com/release-n
 static NSString *gHome, *gApp, *gCache, *gPristine, *gStaged, *gReady;
 static const char *gCommand;
 static FILE *gLog;
-static NSString *gFailure;
+static NSString *gFailure, *gLastSaid;
+static RunProgress *gProgress;
 
 static BOOL emit(FILE *out, NSString *format, ...) NS_FORMAT_FUNCTION(2, 3);
 static BOOL emit(FILE *out, NSString *format, ...) {
@@ -38,6 +41,7 @@ static BOOL emit(FILE *out, NSString *format, ...) {
     va_end(args);
     BOOL failure = out == stderr;
     if (failure) gFailure = line;
+    else if (out) gLastSaid = line;
     if (gLog) {
         char stamp[20];
         time_t now = time(NULL);
@@ -56,6 +60,9 @@ static NSString *env(const char *name) {
     const char *value = getenv(name);
     return value && *value ? @(value) : nil;
 }
+
+// The run's progress, when there is one. Steps a run doesn't list are ignored, so the work below names its steps freely.
+static void progressStep(NSString *step) { [gProgress step:step]; }
 
 static NSString *trimmed(NSString *text) { return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
 
@@ -179,6 +186,20 @@ static int fetch(NSString *url, int seconds, NSString *file, NSString **output) 
     return run(fetchArgv(url, seconds, file), output);
 }
 
+// Downloads while telling the run how much of `total` bytes has arrived.
+static int fetchTracked(NSString *url, int seconds, NSString *file, long long total, NSString **output) {
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{
+        struct stat info;
+        if (stat(file.fileSystemRepresentation, &info) == 0) [gProgress fraction:info.st_size of:total step:@"download"];
+    });
+    dispatch_resume(timer);
+    int status = fetch(url, seconds, file, output);
+    dispatch_source_cancel(timer);
+    return status;
+}
+
 // codesign --strict rejects the extended attributes Finder copies carry.
 static BOOL clone(NSString *from, NSString *to) {
     BOOL copied = clonefile(from.fileSystemRepresentation, to.fileSystemRepresentation, 0) == 0
@@ -290,7 +311,11 @@ static BOOL appRunning(void) {
 
 static void waitForQuit(pid_t pid) {
     note(@"waiting for %@ to quit", gApp);
-    for (int i = 0; i < 240 && ((pid > 0 && kill(pid, 0) == 0) || appRunning()); i++) usleep(250000);
+    progressStep(@"wait");
+    for (int i = 0; i < 240 && ((pid > 0 && kill(pid, 0) == 0) || appRunning()); i++) {
+        usleep(250000);
+        [gProgress touch];
+    }
 }
 
 static BOOL malformed(NSString *path) { return fail(@"%@ has malformed load commands", path); }
@@ -459,6 +484,7 @@ static BOOL signBinary(NSString *path, NSArray<NSString *> *identity) {
 }
 
 static BOOL sign(NSString *app) {
+    progressStep(@"sign");
     NSArray *codesign = [@[ @"/usr/bin/codesign", @"--force", @"--timestamp=none", @"--sign" ] arrayByAddingObjectsFromArray:signer()];
     // Entitlements tied to The Browser Company's profile make AMFI refuse to launch a re-signed Dia.
     NSURL *entitlements = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"diapatch-%d.entitlements", getpid()]]];
@@ -504,6 +530,7 @@ static BOOL build(NSString *source) {
     NSString *executable = infoOf(source)[@"CFBundleExecutable"], *dylib = inHome(@DYLIB);
     if (!executable) return fail(@"no official Dia at %@; reinstall Dia from https://www.diabrowser.com", source);
     if (!exists(dylib)) return fail(@"%@ is missing; %@ to put it back", dylib, repairHint());
+    progressStep(@"build");
     note(@"building patched Dia %@", versionOf(source));
     NSString *work = [gStaged stringByAppendingString:@".building"], *contents = [work stringByAppendingPathComponent:@"Contents"];
     BOOL ok = removeTree(work) && makeDir(gStaged.stringByDeletingLastPathComponent) && clone(source, work)
@@ -905,6 +932,7 @@ static void restoreDylib(void) {
 }
 
 static BOOL repairQuarantine(void) {
+    progressStep(@"repair");
     restoreDylib();
     NSString *where;
     if (!quarantinedFiles(&where)) return YES;
@@ -928,10 +956,13 @@ static BOOL stageTweaks(void) {
     NSString *building = [gStagedTweaks stringByAppendingString:@".building"];
     if (!removeTree(work) || !makeDir(work)) return NO;
     note(@"downloading DiaTweaks %@ from %@", latest[@"tag"], latest[@"url"]);
-    if (fetch(latest[@"url"], 600, zip, &output) != 0) {
+    progressStep(@"download");
+    id size = latest[@"size"];
+    if (fetchTracked(latest[@"url"], 600, zip, [size isKindOfClass:NSNumber.class] ? [size longLongValue] : 0, &output) != 0) {
         removeTree(work);
         return fail(@"cannot download DiaTweaks %@: %@", latest[@"tag"], offline(output));
     }
+    progressStep(@"verify");
     BOOL ok = ([sha256(zip) isEqual:latest[@"digest"]] || fail(@"the DiaTweaks %@ download doesn't match its digest", latest[@"tag"]))
         && removeTree(building) && makeDir(building) && check(@[ @"/usr/bin/ditto", @"-x", @"-k", zip, building ]) && unquarantine(building);
     for (NSString *name in tweaksTargets())
@@ -992,6 +1023,7 @@ static BOOL applyTweaks(void) {
     NSString *started = [gStagedTweaks stringByAppendingPathComponent:@".applying"];
     BOOL resumed = exists(started);
     if (ok && !resumed) {
+        progressStep(@"sign");
         NSArray<NSString *> *identity = signer();
         for (NSString *name in @[ @DYLIB, @"diapatch", @"diatweaks" ]) {
             NSString *staged = [gStagedTweaks stringByAppendingPathComponent:name];
@@ -1008,6 +1040,7 @@ static BOOL applyTweaks(void) {
         ok = ok && (resumed || inode || fail(@"DiaTweaks %@ has no %@, so it can't replace this install", tag, name));
     }
     ok = ok && (resumed || [inodes writeToFile:started atomically:YES] || fail(@"cannot write %@", started));
+    progressStep(@"install");
     sigset_t previous = shield();
     for (NSString *name in targets) {
         NSString *from = [gStagedTweaks stringByAppendingPathComponent:name];
@@ -1046,6 +1079,7 @@ static BOOL apply(void) {
     if (appRunning()) return fail(@"Dia is running; quit Dia, then run `diatweaks update-dia`");
     if (claimsOfficial(gApp) && ![buildOf(gApp) isEqual:buildOf(gPristine)])
         return unstage() && say(@"kept the official Dia %@ at %@; run `diapatch install` to patch it", versionOf(gApp), gApp);
+    progressStep(@"install");
     NSString *signature = signatureOf(gApp);
     if (!(moveBundle(gStaged, gApp) && removeTree(gReady))) return NO;
     unquarantine(gApp);
@@ -1128,11 +1162,13 @@ static BOOL update(void) {
     NSString *zip = [work stringByAppendingPathComponent:@"Dia.zip"], *app = [work stringByAppendingPathComponent:@"Dia.app"];
     if (!removeTree(work) || !makeDir(work)) return NO;
     note(@"downloading Dia %@ (%@) from %@", release.version, channel ?: @"stable", release.url);
-    if (fetch(release.url, 3600, zip, &output) != 0) {
+    progressStep(@"download");
+    if (fetchTracked(release.url, 3600, zip, release.size, &output) != 0) {
         removeTree(work);
         return fail(@"cannot download Dia %@: %@", release.version, offline(output));
     }
     gFailure = nil;
+    progressStep(@"verify");
     BOOL unpacked = check(@[ @"/usr/bin/ditto", @"-x", @"-k", zip, work ]) && check(@[ @"/usr/bin/xattr", @"-cr", work ]);
     BOOL official = unpacked && ([buildOf(app) isEqual:release.build] || fail(@"the download holds build %@, not %@", buildOf(app), release.build))
         && verifyOfficial(app);
@@ -1315,8 +1351,14 @@ static const char kUsage[] =
     "  uninstall [--wait PID] [--relaunch] [--purge]\n"
     "                   put the official Dia back; --purge also deletes DiaPatches' files and the diatweaks command\n"
     "  status [--json]  official, installed, staged and offered versions, the update channel, and whether files carry the download mark\n"
+    "  window [--run ID] [--failures-only]\n"
+    "                   show a small window that follows the current run's progress.json until Dia is back;\n"
+    "                   apply and install start it for --window, or only if the run fails for --window-on-failure\n"
     "  local [list|build [NAME...]|doctor]\n"
     "                   list, compile or check the tweaks in DiaPatches/local\n"
+    "update, self-update, build, install and apply take --progress to print each step as it starts, and --dry-run to walk their steps\n"
+    "  with pauses and change nothing (DIAPATCH_DRY_RUN=1 does the same; DIAPATCH_DRY_RUN_PACE is the seconds a step takes and\n"
+    "  DIAPATCH_DRY_RUN_FAIL a step to fail in). Every run writes its steps to DiaPatches/progress.json.\n"
     "environment: DIAPATCH_IDENTITY (codesigning identity, remembered by install),\n"
     "  DIAPATCH_HOME (DiaPatches' folder; setting it also keeps install, apply and uninstall from clearing Dia's Screen Recording permission or changing Launch Services),\n"
     "  DIAPATCH_APP (remembered by install), DIAPATCH_CACHE, DIAPATCH_FEED, DIAPATCH_RELEASES, DIAPATCH_COMMIT (the source commit installed), DIAPATCH_COMPARE, DIATWEAKS_LINK_DIR, DIATWEAKS_DOMAIN (the settings domain, instead of com.diapatches), DIAPATCH_NO_RELAUNCH (ignore --relaunch)\n"
@@ -1345,6 +1387,87 @@ static void capLog(void) {
     [NSFileManager.defaultManager removeItemAtPath:old error:NULL];
     [NSFileManager.defaultManager copyItemAtPath:inHome(@"diapatch.log") toPath:old error:NULL];
     ftruncate(fileno(gLog), 0);
+}
+
+static void openWindow(NSString *runID, BOOL failuresOnly) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:NSBundle.mainBundle.executablePath];
+    task.arguments = failuresOnly ? @[ @"window", @"--run", runID, @"--failures-only" ] : @[ @"window", @"--run", runID ];
+    task.standardInput = task.standardOutput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    NSError *error;
+    if (![task launchAndReturnError:&error]) note(@"cannot open the progress window: %@", error.localizedDescription);
+}
+
+static NSDictionary<NSString *, NSArray<NSString *> *> *stepTitles(void) {
+    return @{
+        @"check" : @[ @"Check for updates", @"Checking for updates" ],
+        @"download" : @[ @"Download", @"Downloading" ],
+        @"verify" : @[ @"Verify the download", @"Verifying the download" ],
+        @"build" : @[ @"Build patched Dia", @"Building patched Dia" ],
+        @"sign" : @[ @"Sign", @"Signing" ],
+        @"wait" : @[ @"Quit Dia", @"Waiting for Dia to quit" ],
+        @"install" : @[ @"Install", @"Installing" ],
+        @"relaunch" : @[ @"Reopen Dia", @"Reopening Dia" ],
+        @"repair" : @[ @"Remove the download mark", @"Removing the download mark" ],
+    };
+}
+
+// The steps a run goes through and the title its progress window carries. A step that doesn't apply is left out.
+static NSArray<NSArray<NSString *> *> *stepsFor(NSString *command, NSSet<NSString *> *flags, BOOL waits, NSString **title) {
+    BOOL relaunch = [flags containsObject:@"--relaunch"];
+    NSMutableArray<NSString *> *ids = [NSMutableArray new];
+    if ([command isEqual:@"update"]) {
+        [ids addObjectsFromArray:@[ @"check", @"download", @"verify", @"build", @"sign" ]];
+        *title = @"Updating Dia";
+    } else if ([command isEqual:@"self-update"]) {
+        [ids addObjectsFromArray:@[ @"check", @"download", @"verify" ]];
+        *title = @"Updating DiaTweaks";
+    } else if ([command isEqual:@"repair"]) {
+        [ids addObject:@"repair"];
+        *title = @"Repairing DiaTweaks";
+    } else if ([command isEqual:@"build"]) {
+        [ids addObjectsFromArray:@[ @"build", @"sign" ]];
+        *title = @"Patching Dia";
+    } else if ([command isEqual:@"install"]) {
+        [ids addObjectsFromArray:@[ @"build", @"sign" ]];
+        if (relaunch && waits) [ids addObject:@"wait"];
+        [ids addObject:@"install"];
+        if (relaunch) [ids addObject:@"relaunch"];
+        *title = @"Patching Dia";
+    } else {
+        BOOL dia = [flags containsObject:@"--dia"], tweaks = [flags containsObject:@"--tweaks"];
+        if (!dia && !tweaks) {
+            dia = YES;
+            tweaks = installedRelease()[@"tag"] != nil;
+        }
+        if (waits) [ids addObject:@"wait"];
+        if (tweaks) [ids addObject:@"sign"];
+        [ids addObject:@"install"];
+        if (relaunch) [ids addObject:@"relaunch"];
+        *title = dia && tweaks ? @"Updating Dia and DiaTweaks" : tweaks ? @"Updating DiaTweaks" : @"Updating Dia";
+    }
+    NSMutableArray *steps = [NSMutableArray new];
+    for (NSString *step in ids) [steps addObject:@[ step, stepTitles()[step][0], stepTitles()[step][1] ]];
+    return steps;
+}
+
+// Walks a run's steps with pauses and changes nothing, so the progress UI can be checked without installing.
+// DIAPATCH_DRY_RUN_PACE is the seconds each step takes; DIAPATCH_DRY_RUN_FAIL names a step to fail in.
+static BOOL dryRun(NSArray<NSArray<NSString *> *> *steps) {
+    NSString *failing = env("DIAPATCH_DRY_RUN_FAIL");
+    double pace = env("DIAPATCH_DRY_RUN_PACE") ? atof(env("DIAPATCH_DRY_RUN_PACE").UTF8String) : 1.2;
+    for (NSArray<NSString *> *step in steps) {
+        progressStep(step[0]);
+        int ticks = [step[0] isEqual:@"download"] ? 20 : 4;
+        for (int i = 1; i <= ticks; i++) {
+            usleep((useconds_t)(pace * 1e6 / ticks));
+            if ([step[0] isEqual:@"download"]) [gProgress fraction:48000000 * i / ticks of:48000000 step:@"download"];
+            else [gProgress touch];
+            if ([step[0] isEqual:failing] && i == ticks / 2)
+                return fail(@"%@ failed (simulated): the disk is read-only", step[2].lowercaseString);
+        }
+    }
+    return say(@"dry run: nothing was changed");
 }
 
 static BOOL runCommand(NSString *command, NSSet<NSString *> *flags) {
@@ -1380,9 +1503,18 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
         if ([command isEqualToString:@"local"]) return localCommand(argc, argv) ? 0 : 1;
+        if ([command isEqualToString:@"window"]) {
+            NSString *run = nil;
+            for (int i = 2; i < argc; i++)
+                if (!strcmp(argv[i], "--run") && i + 1 < argc) run = @(argv[++i]);
+            BOOL failuresOnly = NO;
+            for (int i = 2; i < argc; i++) failuresOnly |= !strcmp(argv[i], "--failures-only");
+            return RunProgressWindow(gHome, run, failuresOnly, ^BOOL { return appRunning(); });
+        }
         NSArray<NSString *> *allowed = @{
-            @"install" : @[ @"--relaunch" ], @"build" : @[], @"repair" : @[], @"set-icon" : @[], @"update" : @[], @"self-update" : @[], @"status" : @[ @"--json" ],
-            @"apply" : @[ @"--wait", @"--relaunch", @"--dia", @"--tweaks" ], @"check" : @[ @"--json", @"--fresh" ], @"uninstall" : @[ @"--wait", @"--relaunch", @"--purge" ],
+            @"install" : @[ @"--relaunch", @"--window", @"--window-on-failure", @"--progress", @"--dry-run" ], @"build" : @[ @"--progress", @"--dry-run" ],
+            @"repair" : @[ @"--progress" ], @"set-icon" : @[], @"update" : @[ @"--progress", @"--dry-run" ], @"self-update" : @[ @"--progress", @"--dry-run" ], @"status" : @[ @"--json" ],
+            @"apply" : @[ @"--wait", @"--relaunch", @"--dia", @"--tweaks", @"--window", @"--window-on-failure", @"--progress", @"--dry-run" ], @"check" : @[ @"--json", @"--fresh" ], @"uninstall" : @[ @"--wait", @"--relaunch", @"--purge" ],
         }[command];
         NSMutableSet<NSString *> *flags = [NSMutableSet set];
         pid_t pid = 0;
@@ -1398,6 +1530,7 @@ int main(int argc, const char *argv[]) {
         }
         if (env("DIAPATCH_NO_RELAUNCH")) [flags removeObject:@"--relaunch"];
         gFresh = [@[ @"update", @"self-update" ] containsObject:command] || [flags containsObject:@"--fresh"];
+        BOOL dry = [flags containsObject:@"--dry-run"] || env("DIAPATCH_DRY_RUN");
         if ([command isEqualToString:@"status"]) return status([flags containsObject:@"--json"]) ? 0 : 1;
         if ([command isEqualToString:@"check"]) return checkUpdates() ? 0 : 1;
 
@@ -1412,6 +1545,21 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
         setvbuf(gLog, NULL, _IOLBF, 0);
+        NSArray<NSArray<NSString *> *> *steps = nil;
+        if (![command isEqual:@"uninstall"]) {
+            NSString *title = @"";
+            steps = stepsFor(command, flags, pid > 0 || appRunning(), &title);
+            gProgress = [[RunProgress alloc] initWithPath:inHome(kProgressFile) command:command title:title steps:steps];
+            if ([flags containsObject:@"--progress"]) gProgress.echo = ^(NSString *line) { puts(line.UTF8String); fflush(stdout); };
+            [gProgress begin];
+            if ([flags containsObject:@"--window"] || [flags containsObject:@"--window-on-failure"]) openWindow(gProgress.runID, [flags containsObject:@"--window-on-failure"]);
+        }
+        if (dry) {
+            BOOL ok = dryRun(steps);
+            if (ok) [gProgress finish:gLastSaid];
+            else [gProgress fail:gFailure];
+            return ok ? 0 : 1;
+        }
         if (pid) waitForQuit(pid);
         if (flock(fileno(gLog), LOCK_EX | LOCK_NB) != 0) {
             if (errno == EWOULDBLOCK) say(@"waiting for another diapatch run to finish");
@@ -1421,8 +1569,10 @@ int main(int argc, const char *argv[]) {
         removeSetAside();
         emptyTrash();
         BOOL ok = runCommand(command, flags);
+        BOOL reopened = YES;
         // open sometimes fails with -600 right after Dia quits itself.
         if ([flags containsObject:@"--relaunch"] && exists(gApp)) {
+            if (ok) progressStep(@"relaunch");
             NSString *relaunchOut = nil;
             int relaunchStatus = -1;
             for (int i = 0; i < 20; i++) {
@@ -1430,7 +1580,10 @@ int main(int argc, const char *argv[]) {
                 usleep(500000);
             }
             if (relaunchStatus != 0) fail(@"open failed (%d): %@", relaunchStatus, trimmed(relaunchOut) ?: @"unknown error");
+            reopened = relaunchStatus == 0;
         }
+        if (ok && reopened) [gProgress finish:gLastSaid];
+        else [gProgress fail:gFailure];
         return ok ? 0 : 1;
     }
 }

@@ -1,7 +1,7 @@
 #import "Settings.h"
 
 static NSView *DPPartIcon(NSString *part) {
-    if ([part isEqual:DPTweaks]) return DPIconTileOfSize(@"wand.and.stars", NSColor.systemPurpleColor, 30);
+    if ([part isEqual:DPTweaks]) return DPIconTileOfSize(@"wand.and.stars", NSColor.systemBlueColor, 30);
     NSImageView *icon = [NSImageView imageViewWithImage:[NSWorkspace.sharedWorkspace iconForFile:NSBundle.mainBundle.bundlePath]];
     [icon.widthAnchor constraintEqualToConstant:36].active = YES;
     [icon.heightAnchor constraintEqualToConstant:36].active = YES;
@@ -26,13 +26,14 @@ static NSButton *DPButton(NSString *title, id target, SEL action, NSString *part
 @implementation DPSoftwareUpdateView {
     NSString *_shape;
     NSMapTable<NSString *, NSProgressIndicator *> *_bars;
-    NSMapTable<NSString *, NSTextField *> *_details;
+    NSMapTable<NSString *, NSTextField *> *_details, *_bytes;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     _bars = [NSMapTable strongToStrongObjectsMapTable];
     _details = [NSMapTable strongToStrongObjectsMapTable];
+    _bytes = [NSMapTable strongToStrongObjectsMapTable];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sync) name:DPUpdatesDidChangeNotification object:nil];
     DPUpdates *updates = DPUpdates.shared;
     if (!updates.checking && ![updates downloading:DPDia] && ![updates downloading:DPTweaks]) [updates check:nil];
@@ -72,6 +73,7 @@ static NSButton *DPButton(NSString *title, id target, SEL action, NSString *part
     }
     for (NSString *part in _bars) {
         double progress = [updates progress:part];
+        NSDictionary *run = [updates run:part];
         NSProgressIndicator *bar = [_bars objectForKey:part];
         bar.indeterminate = progress < 0;
         if (progress < 0) [bar startAnimation:nil];
@@ -79,8 +81,8 @@ static NSButton *DPButton(NSString *title, id target, SEL action, NSString *part
             [bar stopAnimation:nil];
             bar.doubleValue = progress;
         }
-        [_details objectForKey:part].stringValue = progress < 0 ? @"Preparing…"
-            : [NSString stringWithFormat:@"Downloading… %.0f%%", progress * 100];
+        [_details objectForKey:part].stringValue = run ? [run[@"doing"] stringByAppendingString:@"…"] : @"Preparing…";
+        [_bytes objectForKey:part].stringValue = run[@"detail"] ?: (progress >= 0 ? [NSString stringWithFormat:@"%.0f%%", progress * 100] : @"");
     }
 }
 
@@ -88,6 +90,7 @@ static NSButton *DPButton(NSString *title, id target, SEL action, NSString *part
     for (NSView *view in self.arrangedSubviews) [view removeFromSuperview];
     [_bars removeAllObjects];
     [_details removeAllObjects];
+    [_bytes removeAllObjects];
     DPUpdates *updates = DPUpdates.shared;
     NSMutableArray<NSView *> *views = [NSMutableArray new];
     NSArray<NSString *> *shown = self.shown;
@@ -169,7 +172,13 @@ static NSButton *DPButton(NSString *title, id target, SEL action, NSString *part
     if (staged) detailText = installsOnQuit ? @"Installs when you quit" : @"Ready to install";
     else if (failed) detailText = [updates failure:part] ?: @"Download failed";
     NSTextField *detail = DPLine(detailText, 11, failed ? NSColor.systemRedColor : NSColor.secondaryLabelColor);
+    if (failed) {
+        detail.lineBreakMode = NSLineBreakByWordWrapping;
+        detail.maximumNumberOfLines = 2;
+        detail.preferredMaxLayoutWidth = 330;
+    }
     if (failed) detail.toolTip = detail.stringValue;
+    if (failed && ![updates failure:part]) detail.stringValue = [NSString stringWithFormat:@"Couldn’t download %@", DPPartName(part)];
     id rawVersion = found[staged ? @"staged" : @"latest"];
     NSString *title = [rawVersion isKindOfClass:NSString.class] ? [NSString stringWithFormat:@"%@ %@", DPPartName(part), rawVersion] : DPPartName(part);
     NSStackView *leading = [NSStackView stackViewWithViews:@[
@@ -185,14 +194,16 @@ static NSButton *DPButton(NSString *title, id target, SEL action, NSString *part
         bar.indeterminate = NO;
         bar.maxValue = 1;
         [bar.widthAnchor constraintEqualToConstant:140].active = YES;
+        NSTextField *bytes = DPLine(@"", 11, NSColor.secondaryLabelColor);
+        bytes.alignment = NSTextAlignmentRight;
         [_bars setObject:bar forKey:part];
         [_details setObject:detail forKey:part];
-        trailing = bar;
+        [_bytes setObject:bytes forKey:part];
+        trailing = DPColumn(@[ bar, bytes ], 4);
     } else if ([state isEqual:@"staged"]) {
-        trailing = DPButton(@"Relaunch", self, @selector(relaunch:), part);
+        trailing = DPButton(@"Install and Relaunch", self, @selector(relaunch:), part);
     } else {
-        trailing = [NSStackView stackViewWithViews:@[DPButton(failed ? @"Try Again" : @"Download", self, @selector(download:), part),
-                                                     DPButton(@"Update Now", self, @selector(updateNow:), part)]];
+        trailing = DPButton(failed ? @"Retry" : @"Update", self, @selector(updateNow:), part);
     }
     NSMutableArray *rows = [NSMutableArray arrayWithObject:DPRow(leading, trailing)];
     NSURL *notes = [found[@"releaseNotes"] isKindOfClass:NSString.class] ? [NSURL URLWithString:found[@"releaseNotes"]] : nil;
@@ -203,7 +214,6 @@ static NSButton *DPButton(NSString *title, id target, SEL action, NSString *part
 }
 
 - (void)checkAgain:(id)sender { [DPUpdates.shared checkNow:nil]; }
-- (void)download:(NSButton *)sender { [DPUpdates.shared download:sender.identifier then:nil]; }
 - (void)relaunch:(NSButton *)sender { [DPUpdates.shared installAndRelaunch:@[sender.identifier]]; }
 
 - (void)updateNow:(NSButton *)sender {

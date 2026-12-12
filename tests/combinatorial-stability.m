@@ -107,6 +107,7 @@ void *swift_unknownObjectWeakLoadStrong(void *ref) {
 - (void)installAndRelaunch:(NSArray<NSString *> *)parts {}
 - (void)pretend:(NSString *)part {}
 - (void)stopPretending {}
+- (NSDictionary *)run:(NSString *)part { return nil; }
 @end
 
 // HideToolbar helpers normally in PlainTab.m / LittleDia/Over.m

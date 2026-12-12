@@ -100,6 +100,7 @@ void DPInstallDevTools(void) {
         NSMenu *debug = [[NSMenu alloc] initWithTitle:@"Debug"];
         [debug addItem:DPMenuItem(@"Pretend Dia Has an Update", ^{ [DPUpdates.shared pretend:DPDia]; })];
         [debug addItem:DPMenuItem(@"Pretend DiaTweaks Has an Update", ^{ [DPUpdates.shared pretend:DPTweaks]; })];
+        [debug addItem:DPMenuItem(@"Pretend Updates Fail", ^{ DPUpdates.shared.pretendFailure = !DPUpdates.shared.pretendFailure; })];
         [debug addItem:DPMenuItem(@"Stop Pretending", ^{ [DPUpdates.shared stopPretending]; })];
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Debug" action:nil keyEquivalent:@""];
         item.submenu = debug;
