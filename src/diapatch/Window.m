@@ -79,15 +79,27 @@ static NSTextField *label(CGFloat size, NSFontWeight weight, NSColor *color) {
 }
 
 - (NSView *)rowFor:(NSDictionary *)step {
-    NSString *state = step[@"state"], *symbol = @"circle";
-    NSColor *tint = NSColor.tertiaryLabelColor;
-    if ([state isEqual:@"done"]) { symbol = @"checkmark.circle.fill"; tint = NSColor.systemGreenColor; }
-    else if ([state isEqual:@"active"]) { symbol = @"circle.inset.filled"; tint = NSColor.controlAccentColor; }
-    else if ([state isEqual:@"failed"]) { symbol = @"xmark.circle.fill"; tint = NSColor.systemRedColor; }
-    NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:state];
-    NSImageView *icon = [NSImageView imageViewWithImage:image];
-    icon.contentTintColor = tint;
+    NSString *state = step[@"state"];
+    NSView *icon;
+    if ([state isEqual:@"active"]) {
+        // Work is in flight, so this one spins.
+        NSProgressIndicator *spinner = [NSProgressIndicator new];
+        spinner.style = NSProgressIndicatorStyleSpinning;
+        spinner.controlSize = NSControlSizeSmall;
+        spinner.displayedWhenStopped = YES;
+        [spinner startAnimation:nil];
+        icon = spinner;
+    } else {
+        NSString *symbol = @"circle";
+        NSColor *tint = NSColor.tertiaryLabelColor;
+        if ([state isEqual:@"done"]) { symbol = @"checkmark.circle.fill"; tint = NSColor.systemGreenColor; }
+        else if ([state isEqual:@"failed"]) { symbol = @"xmark.circle.fill"; tint = NSColor.systemRedColor; }
+        NSImageView *image = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:state]];
+        image.contentTintColor = tint;
+        icon = image;
+    }
     [icon.widthAnchor constraintEqualToConstant:16].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:16].active = YES;
     NSTextField *title = [NSTextField labelWithString:step[@"title"]];
     BOOL pending = [state isEqual:@"pending"];
     title.font = [NSFont systemFontOfSize:12 weight:[state isEqual:@"active"] ? NSFontWeightSemibold : NSFontWeightRegular];
