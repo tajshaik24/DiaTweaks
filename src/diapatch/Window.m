@@ -98,7 +98,7 @@ static const NSTimeInterval kNeverStarted = 20, kReopenWait = 25, kRunLimit = 15
     alert.alertStyle = NSAlertStyleWarning;
     alert.icon = [NSWorkspace.sharedWorkspace iconForFile:_app];
     alert.messageText = @"Update Error!";
-    alert.informativeText = text;
+    alert.informativeText = RunCapitalized(text);
     [alert addButtonWithTitle:@"Open Log"];
     [alert addButtonWithTitle:@"OK"];
     [NSApp activateIgnoringOtherApps:YES];

@@ -9,6 +9,17 @@ NSNotificationName const DPUpdatesDidChangeNotification = @"DPUpdatesDidChange";
 
 NSString *DPPartName(NSString *part) { return [part isEqual:DPDia] ? @"Dia" : @"DiaTweaks"; }
 
+// Messages from diapatch start in lowercase; an alert or status line starts with a capital.
+// Leaves words such as macOS and iCloud, and command names, as they are.
+NSString *DPCapitalized(NSString *text) {
+    if (!text.length) return text;
+    NSRange word = [text rangeOfCharacterFromSet:[NSCharacterSet.letterCharacterSet invertedSet]];
+    NSString *first = [text substringToIndex:word.location == NSNotFound ? text.length : word.location];
+    if (!first.length || ![first isEqualToString:first.lowercaseString]) return text;
+    if ([@[ @"diapatch", @"diatweaks", @"xattr", @"curl", @"codesign", @"git", @"ditto" ] containsObject:first]) return text;
+    return [[text substringToIndex:1].uppercaseString stringByAppendingString:[text substringFromIndex:1]];
+}
+
 static NSArray<NSString *> *DPParts(void) {
     static NSArray<NSString *> *parts;
     static dispatch_once_t once;
@@ -252,7 +263,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 - (BOOL)staged:(NSString *)part { return [DPUpdateEntry(self.found, part)[@"staged"] isKindOfClass:NSString.class]; }
 - (BOOL)downloading:(NSString *)part { return _whenDownloaded[part] != nil; }
 - (BOOL)failed:(NSString *)part { return _failed[part] != nil; }
-- (NSString *)failure:(NSString *)part { return _failed[part].length ? _failed[part] : nil; }
+- (NSString *)failure:(NSString *)part { return _failed[part].length ? DPCapitalized(_failed[part]) : nil; }
 
 - (NSDictionary *)run:(NSString *)part {
     if ([_pretend[part] isKindOfClass:NSDate.class]) {

@@ -127,6 +127,14 @@ int main(void) {
 
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
     }
+    // Error text: capital first letter, without breaking macOS, iCloud or command names.
+    expect([RunCapitalized(@"installing update failed (simulated): the disk is read-only") isEqualToString:@"Installing update failed (simulated): the disk is read-only"], @"a message from diapatch starts with a capital");
+    expect([RunCapitalized(@"macOS wouldn't let DiaTweaks clear the mark") isEqualToString:@"macOS wouldn't let DiaTweaks clear the mark"], @"macOS keeps its lowercase m");
+    expect([RunCapitalized(@"iCloud Passwords isn't installed") isEqualToString:@"iCloud Passwords isn't installed"], @"iCloud keeps its lowercase i");
+    expect([RunCapitalized(@"diapatch is missing") isEqualToString:@"diapatch is missing"], @"a command name stays lowercase");
+    expect([RunCapitalized(@"Couldn’t reach github.com.") isEqualToString:@"Couldn’t reach github.com."], @"a capitalised message is unchanged");
+    expect([RunCapitalized(@"") isEqualToString:@""] && !RunCapitalized(nil), @"empty and missing messages stay as they are");
+    expect([RunCapitalized(@"x") isEqualToString:@"X"], @"a one-letter message is capitalised");
     if (!failures) puts("all progress checks passed");
     return failures ? 1 : 0;
 }

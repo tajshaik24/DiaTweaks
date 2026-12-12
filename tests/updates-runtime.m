@@ -159,7 +159,7 @@ int main(void) {
         __block BOOL checked = NO;
         [updates check:^{ checked = YES; }];
         pumpUntil(^BOOL { return checked; }, 5);
-        expect([updates failed:DPDia] && [[updates failure:DPDia] isEqualToString:@"bad build 200"], @"unpatchable sets failure");
+        expect([updates failed:DPDia] && [[updates failure:DPDia] isEqualToString:@"Bad build 200"], @"unpatchable sets failure, starting with a capital");
 
         [NSFileManager.defaultManager removeItemAtPath:unpatchFile error:nil];
         checked = NO;
@@ -267,6 +267,15 @@ int main(void) {
         NSString *checkLog = [NSString stringWithContentsOfFile:logFile encoding:NSUTF8StringEncoding error:nil];
         expect(finished == 4 && [checkLog componentsSeparatedByString:@"check --json"].count == 2, @"overlapping checks share one diapatch run and all hear back");
         expect(![checkLog containsString:@"--fresh"], @"Dia's own checks may reuse the last few minutes' answer");
+
+        // Error text: capital first letter, without breaking macOS, iCloud or command names.
+        expect([DPCapitalized(@"installing update failed (simulated): the disk is read-only") isEqualToString:@"Installing update failed (simulated): the disk is read-only"], @"a message from diapatch starts with a capital");
+        expect([DPCapitalized(@"macOS wouldn't let DiaTweaks clear the mark") isEqualToString:@"macOS wouldn't let DiaTweaks clear the mark"], @"macOS keeps its lowercase m");
+        expect([DPCapitalized(@"iCloud Passwords isn't installed") isEqualToString:@"iCloud Passwords isn't installed"], @"iCloud keeps its lowercase i");
+        expect([DPCapitalized(@"diapatch is missing") isEqualToString:@"diapatch is missing"], @"a command name stays lowercase");
+        expect([DPCapitalized(@"Couldn’t reach github.com.") isEqualToString:@"Couldn’t reach github.com."], @"a capitalised message is unchanged");
+        expect([DPCapitalized(@"") isEqualToString:@""] && !DPCapitalized(nil), @"empty and missing messages stay as they are");
+        expect([DPCapitalized(@"x") isEqualToString:@"X"], @"a one-letter message is capitalised");
 
         // Check for Updates and Check Now ask again; one asked during a background check waits for it, then runs fresh.
         [@"" writeToFile:logFile atomically:YES encoding:NSUTF8StringEncoding error:nil];

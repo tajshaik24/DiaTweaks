@@ -40,3 +40,6 @@ extern NSString *const kProgressFile;
 @end
 
 extern const NSTimeInterval kProgressStall;
+
+// The message with a capital first letter, unless it starts with a word such as macOS or a command name.
+NSString *RunCapitalized(NSString *text);

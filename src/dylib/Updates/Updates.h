@@ -9,6 +9,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args);
 
 extern NSString *const DPDia, *const DPTweaks;
 NSString *DPPartName(NSString *part);
+NSString *DPCapitalized(NSString *text);
 
 typedef NS_ENUM(NSInteger, DPAutoLevel) { DPAutoOff, DPAutoNotify, DPAutoDownload, DPAutoInstall };
 DPAutoLevel DPAutoLevelOf(NSString *part);
