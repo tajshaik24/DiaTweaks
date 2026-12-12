@@ -40,7 +40,8 @@ start() {
 setup() {
     version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$source_app/Contents/Info.plist")
     have=$(cat "$dir/.version" 2>/dev/null || true)
-    if [ "$have" != "$version" ] || [ ! -x "$bin" ]; then
+    # A wrapper from before DIAPATCH_FORCE_INIT started DiaTweaks with no tweaks running, so it's made again.
+    if [ "$have" != "$version" ] || [ ! -x "$bin" ] || ! grep -q DIAPATCH_FORCE_INIT "$app/Contents/MacOS/Dia" 2>/dev/null; then
         stop
         rm -rf "$app"
         mkdir -p "$dir"
@@ -60,7 +61,8 @@ setup() {
         # Chromium's own sandbox can't start inside the guard, so it's off for this copy only.
         cat > "$app/Contents/MacOS/Dia" <<WRAP
 #!/bin/sh
-export DIAPATCH_HOME="$dir/home" DIATWEAKS_DOMAIN="$tweaks"
+# DiaTweaks only starts in an app whose bundle ID is Dia's own, and this copy has its own.
+export DIAPATCH_HOME="$dir/home" DIATWEAKS_DOMAIN="$tweaks" DIAPATCH_FORCE_INIT=1
 exec /usr/bin/sandbox-exec -f "$dir/guard.sb" "$bin" --user-data-dir="$dir/home/UserData" --use-mock-keychain --no-sandbox "\$@"
 WRAP
         chmod +x "$app/Contents/MacOS/Dia"
