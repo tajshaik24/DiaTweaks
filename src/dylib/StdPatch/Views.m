@@ -425,9 +425,8 @@ void DPAssignSidebarRowFrame(NSView *row, NSRect dia, NSRect target, BOOL applyF
 }
 
 NSRect DPCorneredButtonsRow(NSView *row, NSView *lights, NSRect dia) {
-    if (!row || lights.superview != row || lights.hiddenOrHasHiddenAncestor || !row.window
-        || (row.window.styleMask & NSWindowStyleMaskFullScreen))
-        return dia;
+    // Full screen too: Auto-Hide Tabs shows the buttons there in the corner header, a few points below the toolbar.
+    if (!row || lights.superview != row || lights.hiddenOrHasHiddenAncestor || !row.window) return dia;
     NSRect old = row.frame, close = DPCloseButtonInWindow(lights);
     if (NSIsEmptyRect(close)) return dia;
     BOOL flipped = row.superview.isFlipped;
