@@ -12,6 +12,14 @@
 	</dict>
 	<dict>
 		<key>name</key>
+		<string>AppIconArdia</string>
+		<key>section</key>
+		<string>Dia</string>
+		<key>title</key>
+		<string>Ardia</string>
+	</dict>
+	<dict>
+		<key>name</key>
 		<string>AppIconRed</string>
 		<key>section</key>
 		<string>Colors</string>
