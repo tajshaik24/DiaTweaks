@@ -118,6 +118,8 @@ if [ "$dry_run" = --dry-run ]; then
     exit 0
 fi
 
+python3 -I scripts/tidy-release-notes --self-test >&2 ||
+    fail "The release notes tidier fails its own tests." "Nothing was pushed or published."
 git push -q origin HEAD:main ||
     fail "GitHub refused the push of the merged main." \
         "If upstream changed a file in .github/workflows, the default token can't push it: add a SYNC_TOKEN secret (a fine-grained token with Contents and Workflows write access), or push the merge by hand."
@@ -132,31 +134,9 @@ dia=$(curl -fsSL https://releases.diabrowser.com/BoostBrowser-updates.xml |
 wiki=$(mktemp -d)
 git clone -q --depth 1 "https://github.com/$repo.wiki.git" "$wiki" || true
 previous=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || echo "$base")
-git log --format=%s "$previous..$tag" | sed -n -E 's/^(feat|fix|perf)\(test\)!?: //p' > "$wiki.tests"
-python3 -I - "$notes" "$wiki" "$wiki.tests" "$repo" "${dia:-}" "$(ublock_version "$previous")" "$(ublock_version "$tag")" <<'EOF'
-import os, re, sys
-path, wiki, tests, repo, dia, old_ublock, new_ublock = sys.argv[1:]
-text = open(path).read()
-# Link a tweak's page on the fork's wiki, or no page at all when it has none yet.
-def link(m):
-    title, page = m.group(1), m.group(2)
-    return m.group(0) if os.path.exists(f"{wiki}/{page}.md") else f"**{title}**"
-text = re.sub(r"\*\*\[([^\]]+)\]\(https://github\.com/" + re.escape(repo) + r"/wiki/([^)]+)\)\*\*", link, text)
-# Fixes to the tests alone change nothing anyone installs.
-for subject in filter(None, open(tests).read().splitlines()):
-    text = text.replace("- " + subject[:1].upper() + subject[1:] + "\n", "")
-# The pin is a chore commit, so the notes leave it out unless it's added here.
-if new_ublock and new_ublock != old_ublock:
-    line = (f"- uBlock Origin updates to [{new_ublock}](https://github.com/gorhill/uBlock/releases/tag/{new_ublock}); "
-            "each Mac downloads it in the background and switches at its next restart\n")
-    if "## ⚡️ Improvements\n\n" in text:
-        text = re.sub(r"(## ⚡️ Improvements\n\n(?:- .*\n)*)", lambda m: m.group(1) + line, text, count=1)
-    else:
-        at = min(i for i in (text.find("## 🐛 Fixes"), text.find("🧪")) if i >= 0)
-        text = text[:at] + "## ⚡️ Improvements\n\n" + line + "\n" + text[at:]
-text = text.replace("Tested with Dia VERSION", f"Tested with Dia {dia}" if dia else "Built for Dia")
-open(path, "w").write(text)
-EOF
+python3 -I scripts/tidy-release-notes --range "$previous..$tag" --repo "$repo" --wiki "$wiki" --dia "${dia:-}" \
+    --old-ublock "$(ublock_version "$previous")" --new-ublock "$(ublock_version "$tag")" < "$notes" > "$notes.tidy"
+mv "$notes.tidy" "$notes"
 # The release makes the tag, with the zip already on it, so a Release run the tag starts finds nothing to do.
 gh release create "$tag" -R "$repo" --target "$(git rev-parse HEAD)" --latest --title "$tag" --notes-file "$notes" build/DiaTweaks.zip
 echo "Published $tag"

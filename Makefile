@@ -135,6 +135,12 @@ check-merge-leftovers:
 check: check-merge-leftovers
 .PHONY: check-merge-leftovers
 
+check-tidy-release-notes:
+	python3 -I scripts/tidy-release-notes --self-test
+
+check: check-tidy-release-notes
+.PHONY: check-tidy-release-notes
+
 check-menu-guard: build/menu-guard
 	build/menu-guard
 

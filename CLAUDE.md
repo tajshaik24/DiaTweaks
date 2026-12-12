@@ -21,6 +21,7 @@ When the user points at that issue, or asks to "pull the main repo" / "make a ne
 3. `make`, `make check`, `scripts/cargo test --manifest-path cli/Cargo.toml` must all pass; fix what the merge broke. Upstream tests sometimes call the fork's changed test helpers, and some count tweaks, sections and Settings rows by hand (`tests/settings-cleanup.m`, `tests/local-tweaks.m`): add the fork's three tweaks (uBlock Origin, Hide Pinned Tabs in Tab Bar, Hide Profile Name) and two sections (Horizontal Tabs, Privacy) to upstream's numbers.
 4. Commit the merge, push `main`, then run the workflow (`gh workflow run sync.yml`) so it pins uBlock Origin, releases with cleaned-up notes, and closes the issue. Watch the run and report the release link.
 
+Release notes are what the in-app updater shows, so they are written for users. `scripts/tidy-release-notes` (run by `sync-upstream`, tested by `make check`) turns commit subjects into notes, moves `perf` commits into "Faster", and lets a trailer replace a commit's line. Fork commits that users will notice should end with `Release-note: <what changes for them, in plain words>`, or `Release-note: none` when the subject shouldn't appear (the trailer goes in the last paragraph, with Co-Authored-By).
 
 ## The fork's wiki
 

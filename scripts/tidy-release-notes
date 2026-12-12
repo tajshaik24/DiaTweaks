@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Turns scripts/release-notes' output into the notes users read in the updater and on the release page.
+
+  scripts/release-notes TAG | scripts/tidy-release-notes --range PREV..TAG [--repo R] [--wiki DIR]
+      [--dia VERSION] [--old-ublock V] [--new-ublock V] > notes.md
+  scripts/tidy-release-notes --self-test
+
+Fork-only, so upstream's generator stays untouched. It links tweaks to the fork's wiki (or drops the link when the page
+doesn't exist), drops fixes to the tests, adds the uBlock Origin line, drops the emoji from headings, moves perf
+commits from Fixes to Faster, and lets a commit's `Release-note:` trailer replace its line (`Release-note: none`
+removes it). DIATWEAKS_COMMIT_LOG names a file in `git log` format (below) to read instead of running git.
+Run it with python3 -I."""
+import argparse, os, re, subprocess, sys, tempfile
+
+LOG_FORMAT = "%H%x1f%s%x1f%(trailers:key=Release-note,valueonly,separator=%x20)"
+RENAMES = {"✨ New tweaks": "New tweaks", "⚡️ Improvements": "Improvements", "🐛 Fixes": "Fixes",
+           "📣 Announcement": "Announcement"}
+ORDER = ["Announcement", "New tweaks", "Improvements", "Faster", "Fixes"]
+
+
+def read_log(range_):
+    path = os.environ.get("DIATWEAKS_COMMIT_LOG")
+    if path:
+        return open(path).read()
+    return subprocess.run(["git", "log", "--format=" + LOG_FORMAT, range_], check=True, text=True,
+                          capture_output=True).stdout
+
+
+def parse_log(raw):
+    commits = []
+    for row in raw.splitlines():
+        parts = row.split("\x1f")
+        if len(parts) < 2 or not parts[1]:
+            continue
+        m = re.match(r"([a-z]+)(\(([^)]*)\))?!?: (.*)$", parts[1])
+        kind, scope, rest = (m.group(1), m.group(3), m.group(4)) if m else ("", None, parts[1])
+        commits.append({"type": kind, "scope": scope, "line": rest[:1].upper() + rest[1:],
+                        "note": (parts[2].strip() if len(parts) > 2 else "")})
+    return commits
+
+
+def tidy(text, commits, wiki, repo, dia, old_ublock, new_ublock):
+    # Link a tweak's page on the fork's wiki, or no page at all when it has none yet.
+    def link(m):
+        return m.group(0) if wiki and os.path.exists(f"{wiki}/{m.group(2)}.md") else f"**{m.group(1)}**"
+    text = re.sub(r"\*\*\[([^\]]+)\]\(https://github\.com/" + re.escape(repo) + r"/wiki/([^)]+)\)\*\*", link, text)
+    text = text.replace("Tested with Dia VERSION", f"Tested with Dia {dia}" if dia else "Built for Dia")
+
+    # Split into sections at "## " headings; the "Tested with" line closes the last one.
+    sections, footer, name = {}, "", None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            name = RENAMES.get(line[3:].strip(), line[3:].strip())
+            sections.setdefault(name, [])
+        elif re.match(r"(🧪 )?(Tested with|Built for) Dia", line):
+            footer, name = line.replace("🧪 ", "", 1), None
+        elif name is not None:
+            sections[name].append(line)
+    body = {k: "\n".join(v).strip("\n") for k, v in sections.items()}
+
+    by_line = {}
+    for c in commits:
+        by_line.setdefault(c["line"], c)
+    faster = []
+    for key in ("Improvements", "Fixes"):
+        kept = []
+        for bullet in body.get(key, "").splitlines():
+            subject = bullet[2:] if bullet.startswith("- ") else None
+            c = by_line.get(subject) if subject else None
+            if c and c["scope"] == "test" and c["type"] in ("feat", "fix", "perf"):
+                continue  # Fixes to the tests alone change nothing anyone installs.
+            if c and c["note"]:
+                if c["note"].lower() == "none":
+                    continue
+                bullet = "- " + c["note"]
+            (faster if c and c["type"] == "perf" else kept).append(bullet)
+        body[key] = "\n".join(kept)
+    body["Faster"] = "\n".join(faster)
+
+    # The pin is a chore commit, so the notes leave it out unless it's added here.
+    if new_ublock and new_ublock != old_ublock:
+        line = (f"- uBlock Origin updates to [{new_ublock}](https://github.com/gorhill/uBlock/releases/tag/{new_ublock}); "
+                "each Mac downloads it in the background and switches at its next restart")
+        body["Improvements"] = (body.get("Improvements") + "\n" + line).strip("\n")
+
+    out = []
+    for key in ORDER + [k for k in body if k not in ORDER]:
+        if body.get(key, "").strip():
+            out.append(f"## {key}\n\n{body[key]}\n")
+    if footer:
+        out.append(footer + "\n")
+    return "\n".join(out)
+
+
+def self_test():
+    log = "\x1f".join(["a" * 40, "feat(x): add a thing", ""]) + "\n"
+    log += "\x1f".join(["b" * 40, "fix(x): stop walking the views", "Fixed a freeze when opening many tabs"]) + "\n"
+    log += "\x1f".join(["c" * 40, "fix(y): remember a class name", "none"]) + "\n"
+    log += "\x1f".join(["d" * 40, "perf(x): skip row work while it's off", ""]) + "\n"
+    log += "\x1f".join(["e" * 40, "fix(test): check the toolbar", ""]) + "\n"
+    log += "\x1f".join(["f" * 40, "perf(z): cache the emojis", "Profile emojis appear faster"]) + "\n"
+    log += "\x1f".join(["1" * 40, "fix: keep the bar centred", ""]) + "\n"
+    commits = parse_log(log)
+    repo = "o/r"
+    w = f"https://github.com/{repo}/wiki"
+    notes = (f"## ✨ New tweaks\n\n- **[Dark Mode]({w}/Dark-Mode)**\\\n  Draw sites dark.\n"
+             f"- **[No Page]({w}/No-Page)**\\\n  Nothing yet.\n\n"
+             "## ⚡️ Improvements\n\n- Add a thing\n\n"
+             "## 🐛 Fixes\n\n- Stop walking the views\n- Remember a class name\n- Skip row work while it's off\n"
+             "- Check the toolbar\n- Cache the emojis\n- Keep the bar centred\n\n"
+             "🧪 Tested with Dia VERSION · [All changes](https://x/compare/a...b)\n")
+    wiki = tempfile.mkdtemp()
+    open(f"{wiki}/Dark-Mode.md", "w").close()
+    out = tidy(notes, commits, wiki, repo, "1.61.0", "1.0", "1.1")
+    must = [("## New tweaks\n", "emoji heading renamed"), ("## Improvements\n", "emoji heading renamed"),
+            ("## Fixes\n", "emoji heading renamed"), ("- Fixed a freeze when opening many tabs\n", "trailer replaces"),
+            ("- Profile emojis appear faster\n", "trailer on perf line"), ("- Skip row work while it's off\n", "perf moved"),
+            (f"**[Dark Mode]({w}/Dark-Mode)**\\\n  Draw sites dark.", "wiki link kept with hard break"),
+            ("- **No Page**\\\n", "wiki link dropped"), ("Tested with Dia 1.61.0 · [All", "footer"),
+            ("- uBlock Origin updates to [1.1](https://github.com/gorhill/uBlock/releases/tag/1.1);", "uBlock added")]
+    cant = [("Remember a class name", "none removes"), ("Check the toolbar", "test-only dropped"),
+            ("Stop walking", "trailer replaced old line"), ("🧪", "emoji footer"), ("✨", "emoji"), ("🐛", "emoji")]
+    fails = [f"missing ({why}): {s!r}" for s, why in must if s not in out]
+    fails += [f"unexpected ({why}): {s!r}" for s, why in cant if s in out]
+    heads = re.findall(r"^## (.*)$", out, re.M)
+    if heads != ["New tweaks", "Improvements", "Faster", "Fixes"]:
+        fails.append(f"section order: {heads}")
+    faster = out.split("## Faster")[1].split("## Fixes")[0]
+    if "Skip row work" not in faster or "Profile emojis" not in faster or "Keep the bar" in faster:
+        fails.append("Faster holds the wrong lines")
+    if "Keep the bar centred" not in out.split("## Fixes")[1]:
+        fails.append("plain fix left Fixes")
+    # No Improvements section: uBlock's goes in before Faster/Fixes, and unchanged pins add nothing.
+    bare = "## 🐛 Fixes\n\n- Keep the bar centred\n\n🧪 Tested with Dia VERSION · [All changes](x)\n"
+    out2 = tidy(bare, commits, wiki, repo, "", "1.0", "1.1")
+    if re.findall(r"^## (.*)$", out2, re.M) != ["Improvements", "Fixes"] or "Built for Dia" not in out2:
+        fails.append("uBlock section without Improvements")
+    if "uBlock" in tidy(bare, commits, wiki, repo, "", "1.1", "1.1"):
+        fails.append("uBlock added for an unchanged pin")
+    # Only perf commits, none noted: Fixes disappears, Faster stays; an announcement stays first.
+    perf = "## 📣 Announcement\n\nHello\n\n## 🐛 Fixes\n\n- Skip row work while it's off\n\nTested with Dia VERSION\n"
+    heads = re.findall(r"^## (.*)$", tidy(perf, commits, wiki, repo, "1", "", ""), re.M)
+    if heads != ["Announcement", "Faster"]:
+        fails.append(f"perf-only notes: {heads}")
+    for f in fails:
+        print("FAIL:", f, file=sys.stderr)
+    print("tidy-release-notes self-test:", "FAILED" if fails else "ok")
+    return 1 if fails else 0
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--self-test", action="store_true")
+    p.add_argument("--range", default="")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "tajshaik24/DiaTweaks"))
+    p.add_argument("--wiki", default="")
+    p.add_argument("--dia", default="")
+    p.add_argument("--old-ublock", default="")
+    p.add_argument("--new-ublock", default="")
+    a = p.parse_args()
+    if a.self_test:
+        return self_test()
+    if not a.range and not os.environ.get("DIATWEAKS_COMMIT_LOG"):
+        p.error("--range is required")
+    commits = parse_log(read_log(a.range))
+    sys.stdout.write(tidy(sys.stdin.read(), commits, a.wiki, a.repo, a.dia, a.old_ublock, a.new_ublock))
+    return 0
+
+
+sys.exit(main())
