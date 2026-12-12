@@ -121,6 +121,35 @@ int main(void) {
         CHECK(fabs(NSMinX(toolbar.field.frame) - (NSMinX(toolbar.back.frame) + 70)) < 0.5 && fabs(NSMaxX(toolbar.field.frame) - fieldEnd) < 0.5,
               "Dia setting the address field's frame on its own still gets the move");
 
+        CGFloat shiftedX = NSMinX(toolbar.back.frame);
+        for (int i = 0; i < 40; i++) [toolbar layout];
+        CHECK(NSMinX(toolbar.back.frame) == shiftedX, "a storm of layouts in one turn leaves the toolbar where it was, not back and forth");
+        Spin();
+
+        // Dia rebuilds the header's stack with a new toggle: the new one is dropped too.
+        NSStackView *rebuilt = [[NSStackView alloc] initWithFrame:stack.frame];
+        rebuilt.spacing = 2;
+        NSButton *newToggle = [NSButton buttonWithTitle:@"" target:nil action:nil];
+        newToggle.accessibilityLabel = @"Toggle sidebar";
+        [stack removeFromSuperview];
+        [rebuilt addArrangedSubview:lights];
+        [rebuilt addArrangedSubview:newToggle];
+        [rebuilt setCustomSpacing:10 afterView:lights];
+        [header addSubview:rebuilt];
+        header.needsLayout = YES;
+        [header layout];
+        [header layoutSubtreeIfNeeded];
+        CHECK([rebuilt.detachedViews containsObject:newToggle], "a rebuilt header stack drops its new toggle as well");
+        [rebuilt removeFromSuperview];
+        [stack insertArrangedSubview:lights atIndex:0];
+        [stack setCustomSpacing:10 afterView:lights];
+        [header addSubview:stack];
+        header.needsLayout = YES;
+        [header layout];
+        [header layoutSubtreeIfNeeded];
+        Spin();
+        [toolbar layout];
+
         Set(NO, header, toolbar);
         CHECK(![stack.detachedViews containsObject:toggle], "turning it off puts the toggle back in the stack");
         CHECK(NSMinX(toolbar.back.frame) == 127 && NSMinX(toolbar.field.frame) == 197 && NSMaxX(toolbar.field.frame) == fieldEnd,
