@@ -1,5 +1,6 @@
 #import "Quarantine.h"
 #include <fts.h>
+#include <sys/stat.h>
 #include <sys/xattr.h>
 
 static const char kQuarantine[] = "com.apple.quarantine";
@@ -8,8 +9,24 @@ static BOOL hasQuarantine(const char *path) { return getxattr(path, kQuarantine,
 
 BOOL DPHasQuarantine(NSString *path) { return hasQuarantine(path.fileSystemRepresentation); }
 
+// Whether macOS refuses to run or load this marked item: Mach-O code, anything executable, a dylib or bundle by name,
+// or an app. Data that Dia writes (JSON, the passkey extension's scripts, sockets) is marked too, but loads fine.
+static BOOL isCode(FTSENT *entry) {
+    NSString *name = @(entry->fts_name);
+    if ([@[ @"app", @"framework", @"bundle", @"dylib", @"so" ] containsObject:name.pathExtension.lowercaseString]) return YES;
+    if (entry->fts_info != FTS_F) return NO;
+    if (entry->fts_statp->st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) return YES;
+    uint32_t magic = 0;
+    FILE *file = fopen(entry->fts_accpath, "rb");
+    if (!file) return NO;
+    size_t read = fread(&magic, sizeof magic, 1, file);
+    fclose(file);
+    return read == 1 && (magic == 0xfeedfacf || magic == 0xcffaedfe || magic == 0xfeedface || magic == 0xcefaedfe
+                         || magic == 0xcafebabe || magic == 0xbebafeca);
+}
+
 // Visits root and everything under it without following symlinks or crossing into other volumes.
-static NSUInteger walk(NSString *root, BOOL strip, BOOL stopAtFirst) {
+static NSUInteger walk(NSString *root, BOOL strip, BOOL stopAtFirst, BOOL codeOnly) {
     char *paths[] = { (char *)root.fileSystemRepresentation, NULL };
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
     if (!tree) return 0;
@@ -17,6 +34,7 @@ static NSUInteger walk(NSString *root, BOOL strip, BOOL stopAtFirst) {
     FTSENT *entry;
     while ((entry = fts_read(tree))) {
         if (entry->fts_info == FTS_DP || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS || !hasQuarantine(entry->fts_path)) continue;
+        if (codeOnly && !isCode(entry)) continue;
         count++;
         if (strip) removexattr(entry->fts_path, kQuarantine, XATTR_NOFOLLOW);
         if (stopAtFirst) break;
@@ -25,9 +43,11 @@ static NSUInteger walk(NSString *root, BOOL strip, BOOL stopAtFirst) {
     return count;
 }
 
-BOOL DPTreeHasQuarantine(NSString *root) { return walk(root, NO, YES) > 0; }
+BOOL DPTreeHasQuarantine(NSString *root) { return walk(root, NO, YES, NO) > 0; }
 
-NSUInteger DPStripQuarantineTree(NSString *root) { return walk(root, YES, NO); }
+BOOL DPTreeHasQuarantinedCode(NSString *root) { return walk(root, NO, YES, YES) > 0; }
+
+NSUInteger DPStripQuarantineTree(NSString *root) { return walk(root, YES, NO, NO); }
 
 BOOL DPRestoreFromTrash(NSString *trash, NSString *path) {
     NSFileManager *files = NSFileManager.defaultManager;

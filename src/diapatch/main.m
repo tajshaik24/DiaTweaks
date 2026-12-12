@@ -910,14 +910,15 @@ static BOOL tweaksDiffer(NSDictionary *latest) {
 
 static BOOL tweaksAvailable(NSDictionary *latest) { return tweaksDiffer(latest) && !sourceNotOlder(latest); }
 
-// Quarantined files stop the dylib and the unnotarized binaries here from loading, and Dia from opening. Files come in
+// Quarantined code stops the dylib and the unnotarized binaries here from loading, and Dia from opening. Files come in
 // quarantined from a browser download or from anything written by a process Dia started, and codesign and ditto keep it.
+// Only marked code counts: Dia marks the data it writes here (progress.json, the passkey extension), which loads fine.
 // Dia itself is only touched once it's the patched one: the official Dia is notarized, so the mark does no harm there.
 static BOOL quarantinedFiles(NSString **where) {
     NSMutableArray<NSString *> *roots = [NSMutableArray arrayWithObject:gHome];
     if (isPatched(gApp)) [roots addObject:gApp];
     for (NSString *root in roots)
-        if (DPTreeHasQuarantine(root)) {
+        if (DPTreeHasQuarantinedCode(root)) {
             if (where) *where = root;
             return YES;
         }

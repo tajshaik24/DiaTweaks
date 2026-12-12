@@ -5,6 +5,8 @@ BOOL DPHasQuarantine(NSString *path);
 
 // Whether anything in the tree at root, root included, carries it.
 BOOL DPTreeHasQuarantine(NSString *root);
+// The same, counting only what macOS would refuse to run or load: code, executables and app bundles.
+BOOL DPTreeHasQuarantinedCode(NSString *root);
 
 // Removes it from everything in the tree at root and returns how many items had it.
 // Files that already lack it aren't touched, because macOS warns when a process changes an app it didn't make.

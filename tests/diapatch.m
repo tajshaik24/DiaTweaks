@@ -704,6 +704,27 @@ static void testQuarantine(NSString *dir) {
     [files createDirectoryAtPath:executable.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
     [@{ @"CFBundleExecutable" : @"Dia" } writeToFile:[contents stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
     [@"x" writeToFile:executable atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    chmod(tool.fileSystemRepresentation, 0755);
+    chmod(executable.fileSystemRepresentation, 0755);
+    // Data Dia writes into the folder is marked too, but loads fine: status doesn't report it and repair leaves it.
+    NSString *data = [tree stringByAppendingPathComponent:@"progress.json"], *script = [tree stringByAppendingPathComponent:@"page.js"];
+    [@"{}" writeToFile:data atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [@"x" writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    markDownloaded(data);
+    markDownloaded(script);
+    expect(!quarantinedFiles(NULL), @"marked data alone isn't reported");
+    expect(repairQuarantine() && DPHasQuarantine(data), @"repair has nothing to do for marked data alone");
+    // Code is: an executable, a Mach-O file whatever its mode, and a dylib by name.
+    NSString *macho = [tree stringByAppendingPathComponent:@"helper"];
+    uint32_t magic = 0xfeedfacf;
+    [[NSData dataWithBytes:&magic length:sizeof magic] writeToFile:macho atomically:YES];
+    chmod(macho.fileSystemRepresentation, 0644);
+    markDownloaded(macho);
+    expect(quarantinedFiles(NULL), @"a marked Mach-O file is reported even without the executable bit");
+    expect(repairQuarantine() && !quarantinedFiles(NULL) && !DPHasQuarantine(data), @"repair clears it, and the marked data with it");
+    markDownloaded(dylib);
+    expect(quarantinedFiles(NULL), @"a marked dylib is reported");
+    expect(repairQuarantine() && !quarantinedFiles(NULL), @"repair clears the dylib");
     markDownloaded(tool);
     markDownloaded(executable);
     expect(quarantinedFiles(NULL), @"a marked DiaPatches file is reported");
