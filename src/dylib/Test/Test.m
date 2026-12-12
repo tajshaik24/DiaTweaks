@@ -77,7 +77,7 @@ static void DPRunPhases(NSArray<NSArray<NSString *> *> *scenarios, NSString *pat
     if (DPAutoHideRun()) scenarios = DPAutoHideScenarios(scenarios);
     void (^fail)(void) = ^{
         [results addObject:@{@"name": @"switching layout", @"phase": @"", @"states": @{}, @"failures": @{
-            @"test": [@"Dia didn't move the tabs when the test set them through its AppleScript: " stringByAppendingString:[DPSwitchLog componentsJoinedByString:@"; "] ?: @""]}}];
+            @"test": [@"Dia didn't move the tabs when the test sent its menu item: " stringByAppendingString:[DPSwitchLog componentsJoinedByString:@"; "] ?: @""]}}];
         DPWriteReport(results, phases, path);
     };
     if (!DPSwitchLog) DPSwitchLog = [NSMutableArray array];
