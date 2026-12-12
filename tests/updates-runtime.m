@@ -408,6 +408,7 @@ int main(void) {
         expect([tags isEqual:@[ @"v1.2.4.5", @"v1.2.4.4", @"v1.2.4.3" ]], @"every release after the installed one up to the offered one, newest first");
         expect([[DPReleasesBetween(all, @"v1.2.4.5", @"v1.2.4.5") valueForKey:@"tag_name"] isEqual:@[]], @"nothing between a release and itself");
         expect([[DPReleasesBetween(all, nil, @"v1.2.4.5") valueForKey:@"tag_name"] isEqual:@[ @"v1.2.4.5" ]], @"a source build sees only the offered release");
+        expect([[DPReleasesBetween(all, @"v1.2.4.5 + 4 (fe48c73)", @"v1.2.4.5") valueForKey:@"tag_name"] isEqual:@[ @"v1.2.4.5" ]], @"a source build ahead of a release still sees the offered one");
         expect([[DPReleasesBetween(all, @"v1.2.0-taj.1", @"v1.2.0-taj.2") valueForKey:@"tag_name"] isEqual:@[ @"v1.2.0-taj.2" ]], @"the older -taj tags compare by their numbers");
         NSString *spanning = DPReleaseNotesMarkdown(between, @"https://example.test/tweaks");
         expect([spanning hasPrefix:@"# v1.2.4.5\n\nfive"] && [spanning containsString:@"# v1.2.4.3\n\nthree"] && ![spanning containsString:@"two"], @"several releases each sit under their version");

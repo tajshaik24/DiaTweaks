@@ -515,6 +515,8 @@ static NSComparisonResult DPCompareTags(NSString *a, NSString *b) {
 }
 
 NSArray<NSDictionary *> *DPReleasesBetween(NSArray<NSDictionary *> *releases, NSString *installed, NSString *latest) {
+    // A source build reads "v1.2.4.5 + 4 (abc1234)": it isn't any release, so only the one on offer is shown.
+    if ([installed containsString:@"+"] || [installed containsString:@"("]) installed = nil;
     NSMutableArray<NSDictionary *> *picked = [NSMutableArray new];
     for (NSDictionary *release in releases) {
         NSString *tag = release[@"tag_name"];
