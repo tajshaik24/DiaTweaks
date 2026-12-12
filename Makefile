@@ -443,7 +443,15 @@ check-zoom-on-double-click: build/zoom-on-double-click
 	build/zoom-on-double-click
 
 check: check-zoom-on-double-click
-.PHONY: check-zoom-on-double-click
+
+build/hide-sidebar-button: tests/hide-sidebar-button.m src/dylib/Patches/HideSidebarButton/HideSidebarButton.m $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
+	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/hide-sidebar-button.m src/dylib/Patches/HideSidebarButton/HideSidebarButton.m $(S_HOOK) $(S_VIEWS)
+
+check-hide-sidebar-button: build/hide-sidebar-button
+	build/hide-sidebar-button
+
+check: check-hide-sidebar-button
+.PHONY: check-zoom-on-double-click check-hide-sidebar-button
 
 build/pinned-tab-close-button: tests/pinned-tab-close-button.m src/dylib/Patches/PinnedTabCloseButton/PinnedTabCloseButton.m src/dylib/Patches/PinnedTabCloseButton/PinnedTabs.h src/dylib/StdPatch/Hook.m src/dylib/StdPatch/Views.m $(wildcard src/dylib/StdPatch/*.h) | build
 	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -o $@ $<
