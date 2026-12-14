@@ -126,7 +126,6 @@ git push -q origin HEAD:main ||
 # Upstream's tags stay local: pushing one runs Release as it was at that upstream commit, which drafts a release.
 git tag "$tag"
 
-scripts/package
 notes=$(mktemp)
 GITHUB_REPOSITORY=$repo scripts/release-notes "$tag" > "$notes"
 dia=$(curl -fsSL https://releases.diabrowser.com/BoostBrowser-updates.xml |
@@ -137,7 +136,40 @@ previous=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || echo "$base")
 python3 -I scripts/tidy-release-notes --range "$previous..$tag" --repo "$repo" --wiki "$wiki" --dia "${dia:-}" \
     --old-ublock "$(ublock_version "$previous")" --new-ublock "$(ublock_version "$tag")" < "$notes" > "$notes.tidy"
 mv "$notes.tidy" "$notes"
-# The release makes the tag, with the zip already on it, so a Release run the tag starts finds nothing to do.
-gh release create "$tag" -R "$repo" --target "$(git rev-parse HEAD)" --latest --title "$tag" --notes-file "$notes" build/DiaTweaks.zip
-echo "Published $tag"
+# The zip people install is the one the Release workflow builds. The release waits as a draft, which nobody is offered,
+# until that build is on it: publishing a zip built here first would have it replaced a few minutes later, and anyone
+# who updated in between would be offered the same version again.
+gh release create "$tag" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "$tag" --notes-file "$notes" ||
+    fail "GitHub refused to create the draft release $tag." "main is pushed; nothing was released."
+# Two minutes early, so a clock running a little fast doesn't miss the run.
+started=$(date -u -v-2M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "2 minutes ago" +%Y-%m-%dT%H:%M:%SZ)
+git push -q origin "$tag" ||
+    fail "GitHub refused the push of $tag." "The draft release $tag waits on GitHub; push the tag and run Release for it."
+# A tag pushed with a personal token starts Release; one pushed with the workflow's own token doesn't, so start it then.
+release_run() {
+    gh run list -R "$repo" -w release.yml -e "$1" ${2:+-b "$2"} -L 10 --json databaseId,createdAt \
+        --jq "[.[] | select(.createdAt >= \"$started\")] | last | .databaseId // empty"
+}
+run=
+for _ in $(seq 12); do
+    run=$(release_run push "$tag")
+    [ -n "$run" ] && break
+    sleep 5
+done
+if [ -z "$run" ]; then
+    gh workflow run release.yml -R "$repo" -f tag="$tag" ||
+        fail "Release didn't start for $tag." "The draft release $tag waits on GitHub; run Release for it."
+    for _ in $(seq 24); do
+        sleep 5
+        run=$(release_run workflow_dispatch)
+        [ -n "$run" ] && break
+    done
+fi
+[ -n "$run" ] && gh run watch "$run" -R "$repo" --exit-status --interval 15 >/dev/null ||
+    fail "The Release workflow didn't build $tag${run:+ (run $run)}." "The draft release $tag waits on GitHub; rerun Release for it, then publish it."
+gh release view "$tag" -R "$repo" --json assets --jq '.assets[].name' | grep -qx DiaTweaks.zip ||
+    fail "Release finished without putting DiaTweaks.zip on $tag." "The draft release $tag waits on GitHub."
+gh release edit "$tag" -R "$repo" --draft=false --latest >/dev/null ||
+    fail "GitHub refused to publish $tag." "The draft release $tag, with its zip, waits on GitHub; publish it by hand."
+echo "Published $tag with the zip from run $run"
 resolved "Synced and published $tag"

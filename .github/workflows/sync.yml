@@ -16,6 +16,8 @@ on:
         default: false
 
 permissions:
+  # actions: start Release for a new tag, which a tag pushed with the workflow's own token doesn't.
+  actions: write
   contents: write
   issues: write
 
