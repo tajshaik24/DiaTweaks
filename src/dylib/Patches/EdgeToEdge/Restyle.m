@@ -3,6 +3,8 @@
 static char DPChatKey, DPPendingRestyleKey, DPCheckChatKey;
 
 static void DPRestyleContainerBody(NSView *container, BOOL allowFrame) {
+    container = DPPageViewIn(container) ?: container;
+    DPSyncCornerRadius(container);
     DPApplySquareCorners(container);
     if (!allowFrame || !DPEdgeToEdgeActive() || !DPChatCard(container)) return;
     NSValue *requested = DPRequestedFrame(container);
@@ -19,21 +21,24 @@ static void DPQueueRestyle(NSView *container, BOOL checkChat) {
         BOOL check = [DPGet(container, &DPCheckChatKey) boolValue];
         DPSet(container, &DPPendingRestyleKey, nil);
         DPSet(container, &DPCheckChatKey, nil);
+        NSView *target = DPPageViewIn(container) ?: container;
         if (check && DPEdgeToEdgeActive()) {
-            BOOL chat = DPChatCard(container) != nil;
-            if ([DPGet(container, &DPChatKey) boolValue] != chat) {
-                DPSet(container, &DPChatKey, @(chat));
-                NSValue *requested = DPRequestedFrame(container);
-                if (requested) container.frame = requested.rectValue;
+            BOOL chat = DPChatCard(target) != nil;
+            if ([DPGet(target, &DPChatKey) boolValue] != chat) {
+                DPSet(target, &DPChatKey, @(chat));
+                NSValue *requested = DPRequestedFrame(target);
+                if (requested) target.frame = requested.rectValue;
             }
         }
-        DPRestyleContainer(container);
+        DPRestyleContainer(target);
     });
 }
 
 static void DPContainer_layoutOrUpdateLayer(NSView *self, SEL _cmd) {
-    if (_cmd == @selector(layout)) DPSyncCornerRadius(self);
+    NSView *target = DPPageViewIn(self) ?: self;
+    if (_cmd == @selector(layout)) DPSyncCornerRadius(target);
     DPCallOriginal(DPContainer_layoutOrUpdateLayer, self);
+    if (_cmd == @selector(layout)) DPSyncCornerRadius(target);
     DPRestyleContainerBody(self, _cmd != @selector(updateLayer));
     if (DPEdgeToEdgeActive()) DPQueueRestyle(self, NO);
 }

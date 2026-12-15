@@ -1,7 +1,10 @@
 #import "EdgeToEdge.h"
 
 NSView *DPRoundedContent(NSView *container) {
-    return DPFindView(container, ^BOOL(NSView *v) { return v != container && v.layer.masksToBounds && v.layer.cornerRadius > 0; });
+    return DPFindView(container, ^BOOL(NSView *v) {
+        return v != container && !v.hidden && !DPIsKind(v, DPDiaWorkspacePlatter)
+            && v.layer.masksToBounds && v.layer.cornerRadius > 0;
+    });
 }
 
 // Dia allows the docked side chat down to 320 pt even on wide windows, where 320 <= width / 4.

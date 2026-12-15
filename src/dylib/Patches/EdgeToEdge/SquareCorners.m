@@ -129,18 +129,28 @@ BOOL DPCornersRound(CALayer *layer, BOOL right) {
     return layer.cornerRadius > 0 && (layer.maskedCorners & (right ? DPRightCorners : DPLeftCorners));
 }
 
+static NSView *DPContentContainerFor(NSView *container) {
+    for (NSView *view = container; view; view = view.superview)
+        if (DPIsKind(view, DPDiaContentContainer)) return view;
+    return container;
+}
+
 BOOL DPBesideSidebar(NSView *container) {
-    return NSMinX(container.frame) > DPWindowPadding + 1 && !DPChatCard(container);
+    NSView *owner = DPContentContainerFor(container);
+    if (DPChatCard(container)) return NO;
+    NSRect rect = owner.window ? [owner convertRect:owner.bounds toView:nil] : owner.frame;
+    return NSMinX(rect) > DPWindowPadding + 1;
 }
 
 // In the sidebar layout the page spans the window's height even while the sidebar is hidden, whereas top tabs sit above it.
 BOOL DPSidebarPage(NSView *container) {
     if (DPChatCard(container)) return NO;
-    if (DPBesideSidebar(container)) return YES;
-    NSView *superview = container.superview;
+    NSView *owner = DPContentContainerFor(container);
+    if (DPBesideSidebar(owner)) return YES;
+    NSView *superview = owner.superview;
     if (!superview) return NO;
-    NSValue *requested = DPRequestedFrame(container);
-    NSRect frame = requested ? requested.rectValue : container.frame, bounds = superview.bounds;
+    NSValue *requested = DPRequestedFrame(owner);
+    NSRect frame = requested ? requested.rectValue : owner.frame, bounds = superview.bounds;
     return NSMinY(frame) - NSMinY(bounds) <= DPWindowPadding + 1 && NSMaxY(bounds) - NSMaxY(frame) <= DPWindowPadding + 1;
 }
 

@@ -5,8 +5,19 @@ extern DPPatch DPHideTrafficLights;
 
 const CGFloat DPWindowPadding = 6;
 NSHashTable<NSView *> *DPContainers;
-static char DPRequestedFrameKey, DPRadiusKey, DPAnimationKey, DPLiftKey, DPHeaderLiftedKey, DPHeaderRetriesKey;
+static char DPRequestedFrameKey, DPRadiusKey, DPAnimationKey, DPLiftKey, DPHeaderLiftedKey, DPHeaderRetriesKey, DPRoundedBaseKey;
 static NSHashTable<NSView *> *DPHeaders;
+static Class DPDropClass, DPFlippedClass, DPPlatterClass;
+
+// Dia 1.62 moved the page padding from ContentContainerView into a FlippedView inside TabPaneDropContainerView.
+NSView *DPPageViewIn(NSView *container) {
+    if (!container || !DPDropClass || !DPFlippedClass) return nil;
+    return DPFindView(container, ^BOOL(NSView *v) {
+        if (![v isKindOfClass:DPFlippedClass]) return NO;
+        if (DPPlatterClass && [v isKindOfClass:DPPlatterClass]) return NO;
+        return [v.superview isKindOfClass:DPDropClass];
+    });
+}
 
 NSValue *DPRequestedFrame(NSView *container) {
     return DPGet(container, &DPRequestedFrameKey);
@@ -18,7 +29,8 @@ static NSEdgeInsets DPGaps(NSView *superview, NSRect frame) {
     return NSEdgeInsetsMake(superview.isFlipped ? low : high, NSMinX(frame) - NSMinX(bounds), superview.isFlipped ? high : low, NSMaxX(bounds) - NSMaxX(frame));
 }
 
-static BOOL DPIsPadding(CGFloat gap) { return fabs(gap - DPWindowPadding) < 0.5; }
+// Dia 1.61 pads the page by 6 pt; 1.62 keeps the container full size and pads the page view by 5 pt.
+static BOOL DPIsPadding(CGFloat gap) { return fabs(gap - DPWindowPadding) < 0.5 || fabs(gap - (DPWindowPadding - 1)) < 0.5; }
 
 BOOL DPWindowFullScreen(NSWindow *window) {
     return window && (window.styleMask & NSWindowStyleMaskFullScreen);
@@ -30,43 +42,68 @@ CGFloat DPEdgeToEdgeAmount(NSView *view) {
 }
 
 static NSRect DPEdgeToEdgeFrame(NSView *view, NSRect frame, CGFloat amount) {
-    CGFloat inset = amount * DPWindowPadding;
     NSView *superview = view.superview;
-    if (inset == 0 || !superview || DPChatCard(view)) return frame;
+    if (amount == 0 || !superview || DPChatCard(view)) return frame;
     NSEdgeInsets gaps = DPGaps(superview, frame);
-    if (DPIsPadding(gaps.left)) frame.origin.x -= inset, frame.size.width += inset;
-    if (DPIsPadding(gaps.right)) frame.size.width += inset;
+    if (DPIsPadding(gaps.left)) frame.origin.x -= amount * gaps.left, frame.size.width += amount * gaps.left;
+    if (DPIsPadding(gaps.right)) frame.size.width += amount * gaps.right;
     if (DPIsPadding(gaps.top)) {
-        frame.size.height += inset;
-        if (superview.isFlipped) frame.origin.y -= inset;
+        frame.size.height += amount * gaps.top;
+        if (superview.isFlipped) frame.origin.y -= amount * gaps.top;
     }
     if (DPIsPadding(gaps.bottom)) {
-        frame.size.height += inset;
-        if (!superview.isFlipped) frame.origin.y -= inset;
+        frame.size.height += amount * gaps.bottom;
+        if (!superview.isFlipped) frame.origin.y -= amount * gaps.bottom;
     }
     return frame;
 }
 
+static NSView *DPCornerOwner(NSView *container) {
+    if (DPIsKind(container, DPDiaContentContainer)) return container;
+    for (NSView *view = container.superview; view; view = view.superview)
+        if (DPIsKind(view, DPDiaContentContainer)) return view;
+    for (NSView *view = container; view; view = view.superview)
+        if (DPIvar(view, "cornerRadius")) return view;
+    return nil;
+}
+
+static CGFloat DPOwnerCornerRadius(NSView *container) {
+    NSView *owner = DPCornerOwner(container);
+    CGFloat *radius = owner ? DPIvar(owner, "cornerRadius") : NULL;
+    return radius ? [DPDiaValue(owner, &DPRadiusKey, @(*radius)) doubleValue] : 0;
+}
+
 CGFloat DPBaseCornerRadius(NSView *container) {
-    CGFloat *radius = DPIvar(container, "cornerRadius");
-    return radius ? [DPDiaValue(container, &DPRadiusKey, @(*radius)) doubleValue] : 0;
+    CALayer *layer = DPRoundedContent(container).layer;
+    NSNumber *saved = layer ? DPGet(layer, &DPRoundedBaseKey) : nil;
+    if (saved) return saved.doubleValue;
+    if (layer && layer.cornerRadius > 0) return layer.cornerRadius;
+    return DPOwnerCornerRadius(container);
 }
 
 static void DPSetCornerRadius(NSView *container, CGFloat inset, BOOL markNeedsLayout) {
-    CGFloat *radius = DPIvar(container, "cornerRadius");
+    NSView *owner = DPCornerOwner(container);
+    CGFloat *radius = owner ? DPIvar(owner, "cornerRadius") : NULL;
     if (!radius) return;
     CGFloat growth = DPWindowCornerGrowth(container.window);
-    if (inset == 0 && growth == 0 && !DPGet(container, &DPRadiusKey)) return;
-    CGFloat base = DPBaseCornerRadius(container), target = MAX(0, base + inset + growth);
-    if (target != base) DPOverride(container, &DPRadiusKey, @(base), @(target));
-    else if (DPGet(container, &DPRadiusKey)) DPSet(container, &DPRadiusKey, nil);
+    if (inset == 0 && growth == 0 && !DPGet(owner, &DPRadiusKey)) return;
+    CGFloat base = DPOwnerCornerRadius(container), target = MAX(0, base + inset + growth);
+    if (target != base) DPOverride(owner, &DPRadiusKey, @(base), @(target));
+    else if (DPGet(owner, &DPRadiusKey)) DPSet(owner, &DPRadiusKey, nil);
     CALayer *layer = DPRoundedContent(container).layer;
+    BOOL restoring = inset == 0 && growth == 0;
+    CGFloat layerTarget = target;
+    // 1.62's clipped page layer starts at 12 pt while the container reports 10 pt; keep its own base to restore exactly.
+
+    if (layer && restoring && DPGet(layer, &DPRoundedBaseKey)) layerTarget = [DPGet(layer, &DPRoundedBaseKey) doubleValue];
+    if (layer && !restoring && !DPGet(layer, &DPRoundedBaseKey)) DPSet(layer, &DPRoundedBaseKey, @(layer.cornerRadius));
     BOOL changed = *radius != target;
     *radius = target;
-    if (layer && layer.cornerRadius != target) {
-        DPWithoutAnimation(^{ layer.cornerRadius = target; });
+    if (layer && fabs(layer.cornerRadius - layerTarget) > 0.001) {
+        DPWithoutAnimation(^{ layer.cornerRadius = layerTarget; });
         changed = YES;
     }
+    if (layer && restoring && DPGet(layer, &DPRoundedBaseKey)) DPSet(layer, &DPRoundedBaseKey, nil);
     if (changed && markNeedsLayout) container.needsLayout = YES;
 }
 
@@ -112,7 +149,7 @@ static void DPNoteLift(NSView *container, CGFloat lift) {
     DPRelayoutHeaders(container.window);
 }
 
-static void DPContainer_setFrame(NSView *self, SEL _cmd, NSRect frame) {
+static NSRect DPPrepareFrame(NSView *self, NSRect frame, BOOL *recordingOut) {
     BOOL active = DPEdgeToEdgeActive();
     if (active) {
         NSAnimationContext *context = NSAnimationContext.currentContext;
@@ -136,8 +173,43 @@ static void DPContainer_setFrame(NSView *self, SEL _cmd, NSRect frame) {
         DPSetCornerRadius(self, NSEqualRects(adjusted, frame) ? 0 : amount * DPWindowPadding, YES);
         DPNoteLift(self, DPTopLift(self, frame, adjusted));
     }
+    *recordingOut = recording;
+    return adjusted;
+}
+
+static void DPContainer_setFrame(NSView *self, SEL _cmd, NSRect frame) {
+    if (!DPEdgeToEdgeActive() && !DPGet(self, &DPRequestedFrameKey) && !DPGet(self, &DPAnimationKey) && !DPGet(self, &DPLiftKey)) {
+        DPCallOriginal(DPContainer_setFrame, self, frame);
+        return;
+    }
+    // 1.62 puts the padded page view inside this container; that view carries the frame adjustment instead.
+    if (DPPageViewIn(self)) {
+        if (DPGet(self, &DPRequestedFrameKey) || DPGet(self, &DPLiftKey)) {
+            [DPContainers removeObject:self];
+            DPSet(self, &DPRequestedFrameKey, nil);
+            DPSet(self, &DPAnimationKey, nil);
+            DPSet(self, &DPLiftKey, nil);
+        }
+        DPCallOriginal(DPContainer_setFrame, self, frame);
+        return;
+    }
+    BOOL recording = NO;
+    NSRect adjusted = DPPrepareFrame(self, frame, &recording);
     CGFloat wasX = NSMinX(self.frame);
     DPCallOriginal(DPContainer_setFrame, self, adjusted);
+    if (recording) DPApplySquareCorners(self);
+    if (recording && fabs(wasX - NSMinX(adjusted)) >= 0.5 && DPGet(self, &DPLiftKey)) DPRelayoutHeaders(self.window);
+}
+
+static void DPPage_setFrame(NSView *self, SEL _cmd, NSRect frame) {
+    if (!DPDropClass || ![self.superview isKindOfClass:DPDropClass] || (DPPlatterClass && [self isKindOfClass:DPPlatterClass])) {
+        DPCallOriginal(DPPage_setFrame, self, frame);
+        return;
+    }
+    BOOL recording = NO;
+    NSRect adjusted = DPPrepareFrame(self, frame, &recording);
+    CGFloat wasX = NSMinX(self.frame);
+    DPCallOriginal(DPPage_setFrame, self, adjusted);
     if (recording) DPApplySquareCorners(self);
     if (recording && fabs(wasX - NSMinX(adjusted)) >= 0.5 && DPGet(self, &DPLiftKey)) DPRelayoutHeaders(self.window);
 }
@@ -218,7 +290,15 @@ static void DPHeader_layout(NSView *self, SEL _cmd) {
 
 void DPRelayoutContainers(void) {
     // The hooks only record containers and headers while the tweak is on.
-    for (NSView *container in DPFindViews(DPDiaContentContainer)) [DPContainers addObject:container];
+    for (NSView *container in DPFindViews(DPDiaContentContainer)) {
+        NSView *page = DPPageViewIn(container);
+        if (page) {
+            [DPContainers removeObject:container];
+            [DPContainers addObject:page];
+        } else {
+            [DPContainers addObject:container];
+        }
+    }
     // Setting a frame re-enters the hook, which adds to DPContainers, so walk a snapshot.
     for (NSView *container in DPContainers.allObjects) {
         NSValue *requested = DPRequestedFrame(container);
@@ -236,7 +316,8 @@ static NSString *DPVerifyEdgeToEdge(DPPatch *patch) {
     NSArray<NSView *> *containers = DPFindViews(DPDiaContentContainer);
     if (!containers.count) return @"no web content found";
     for (NSView *container in containers) {
-        NSValue *requested = DPRequestedFrame(container);
+        NSView *page = DPPageViewIn(container), *subject = page ?: container;
+        NSValue *requested = DPRequestedFrame(subject);
         if (!requested) {
             if (patch->on) return @"never saw Dia place the web content";
             continue;
@@ -245,13 +326,13 @@ static NSString *DPVerifyEdgeToEdge(DPPatch *patch) {
         BOOL square = patch->on && DPFullScreen(container);
         if (layer && (DPCornersRound(layer, YES) == square || (!DPSidebarPage(container) && DPCornersRound(layer, NO) == square)))
             return square ? @"corners stay round in full screen" : @"corners are square out of full screen";
-        if (!patch->on || DPEdgeToEdgeAmount(container) == 0 || DPChatCard(container)) {
-            if (!NSEqualRects(container.frame, requested.rectValue)) return @"web content isn't where Dia put it";
+        if (!patch->on || DPEdgeToEdgeAmount(subject) == 0 || DPChatCard(subject)) {
+            if (!NSEqualRects(subject.frame, requested.rectValue)) return @"web content isn't where Dia put it";
             continue;
         }
-        NSEdgeInsets gaps = DPGaps(container.superview, container.frame);
+        NSEdgeInsets gaps = DPGaps(subject.superview, subject.frame);
         if (fabs(gaps.right) > 0.5 || fabs(gaps.bottom) > 0.5) return @"web content doesn't reach the window's edge";
-        if (fabs(gaps.top - DPWindowPadding) < 0.5 || fabs(gaps.left - DPWindowPadding) < 0.5) return @"padding left around web content";
+        if (DPIsPadding(gaps.top) || DPIsPadding(gaps.left)) return @"padding left around web content";
     }
     return nil;
 }
@@ -259,7 +340,11 @@ static NSString *DPVerifyEdgeToEdge(DPPatch *patch) {
 static void DPInstallEdgeToEdge(void) {
     DPContainers = [NSHashTable weakObjectsHashTable];
     DPHeaders = [NSHashTable weakObjectsHashTable];
+    DPDropClass = objc_getClass(DPDiaDropContainer);
+    DPFlippedClass = objc_getClass(DPDiaFlippedView);
+    DPPlatterClass = objc_getClass(DPDiaWorkspacePlatter);
     DPHook(DPDiaContentContainer, @selector(setFrame:), (IMP)DPContainer_setFrame);
+    if (DPDropClass && DPFlippedClass) DPHook(DPDiaFlippedView, @selector(setFrame:), (IMP)DPPage_setFrame);
     DPHook(DPDiaSidebarHeader, @selector(layout), (IMP)DPHeader_layout);
     DPInstallCornerGap();
     DPInstallRestyle();

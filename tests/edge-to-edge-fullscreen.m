@@ -47,6 +47,23 @@ BOOL DPAnimating(void) { return NO; }
 - (BOOL)isFlipped { return YES; }
 @end
 
+@interface _TtC5ARCUI11FlippedView : NSView
+@end
+@implementation _TtC5ARCUI11FlippedView
+- (BOOL)isFlipped { return YES; }
+@end
+
+@interface _TtC15TabPresentation24TabPaneDropContainerView : NSView
+@end
+@implementation _TtC15TabPresentation24TabPaneDropContainerView
+- (BOOL)isFlipped { return YES; }
+@end
+
+@interface _TtC15TabPresentation20WorkspacePlatterView : _TtC5ARCUI11FlippedView
+@end
+@implementation _TtC15TabPresentation20WorkspacePlatterView
+@end
+
 @interface _TtC5ARCUI10ShadowView : NSView
 @end
 @implementation _TtC5ARCUI10ShadowView
@@ -675,6 +692,106 @@ static void TestSidebarCollapseAndTopTabs(void) {
     [topWindow close];
 }
 
+typedef struct {
+    _TtC6Window20ContentContainerView *container;
+    _TtC15TabPresentation24TabPaneDropContainerView *drop;
+    _TtC15TabPresentation20WorkspacePlatterView *platter;
+    _TtC5ARCUI11FlippedView *page;
+    NSView *rounded;
+} PageFixture;
+
+static PageFixture MakePageFixture(_TtC6Window14PlatformWindow *window, NSRect containerFrame, NSRect pageFrame) {
+    PageFixture f = {0};
+    f.container = [[_TtC6Window20ContentContainerView alloc] initWithFrame:containerFrame];
+    f.container->cornerRadius = 10;
+    [window.contentView addSubview:f.container];
+    f.drop = [[_TtC15TabPresentation24TabPaneDropContainerView alloc] initWithFrame:f.container.bounds];
+    [f.container addSubview:f.drop];
+    f.platter = [[_TtC15TabPresentation20WorkspacePlatterView alloc] initWithFrame:f.drop.bounds];
+    f.platter.wantsLayer = YES;
+    f.platter.layer.masksToBounds = YES;
+    f.platter.layer.cornerRadius = 17;
+    f.platter.hidden = YES;
+    [f.drop addSubview:f.platter];
+    f.page = [[_TtC5ARCUI11FlippedView alloc] initWithFrame:pageFrame];
+    [f.drop addSubview:f.page];
+    NSView *pane = [[_TtCC15TabPresentation27TabPaneLayoutViewController13PaneFrameView alloc] initWithFrame:f.page.bounds];
+    [f.page addSubview:pane];
+    f.rounded = [[NSView alloc] initWithFrame:pane.bounds];
+    f.rounded.wantsLayer = YES;
+    f.rounded.layer.masksToBounds = YES;
+    f.rounded.layer.cornerRadius = 12;
+    f.rounded.layer.cornerCurve = kCACornerCurveCircular;
+    [pane addSubview:f.rounded];
+    f.container.frame = containerFrame;
+    f.page.frame = pageFrame;  // Dia sets the padded page frame after inserting it.
+    pane.frame = f.page.bounds;
+    f.rounded.frame = pane.bounds;
+    return f;
+}
+
+// Dia 1.62 moved the padding into a FlippedView inside TabPaneDropContainerView and put a hidden platter in front of it.
+static void TestDia162PageView(void) {
+    for (NSView *c in DPFindViews(DPDiaContentContainer)) [c removeFromSuperview];
+    SetPatches(YES, NO);
+    DPSquareSidebarCorners.on = YES;
+    DPSquareSidebarCorners.progress = 1;
+    _TtC6Window14PlatformWindow *window = MakeWindow(NSMakeSize(900, 600), NO);
+    PageFixture f = MakePageFixture(window, NSMakeRect(220, 0, 680, 600), NSMakeRect(0, 5, 675, 595));
+    Check(NSEqualRects(f.container.frame, NSMakeRect(220, 0, 680, 600)), @"1.62: ContentContainerView keeps Dia's frame");
+    Check(NSEqualRects(f.page.frame, NSMakeRect(0, 0, 680, 600)), @"1.62: padded page view fills the drop container");
+    Check(DPRequestedFrame(f.page) && NSEqualRects(DPRequestedFrame(f.page).rectValue, NSMakeRect(0, 5, 675, 595)),
+          @"1.62: the page view remembers Dia's padded frame");
+    Check(DPPageViewIn(f.container) == f.page, @"1.62: the page view is found inside the content container");
+    Check([DPContainers containsObject:f.page] && ![DPContainers containsObject:f.container], @"1.62: only the page view is tracked");
+    Check(DPRoundedContent(f.container) == f.rounded, @"1.62: the hidden platter is not taken for page content");
+    Check(f.platter.layer.cornerRadius == 17, @"1.62: the hidden platter is left alone");
+    Check(f.rounded.layer.cornerRadius == 16 && f.container->cornerRadius == 16, @"1.62: the page corners grow by the padding");
+    Check(!DPCornersRound(f.rounded.layer, NO) && DPCornersRound(f.rounded.layer, YES), @"1.62 sidebar open: left corners square, right round");
+    Check(DPEdgeToEdge.verify(&DPEdgeToEdge) == nil, @"1.62 sidebar open: edge-to-edge verify passes");
+    Check(DPSquareSidebarCorners.verify(&DPSquareSidebarCorners) == nil, @"1.62 sidebar open: square corners verify passes");
+
+    DPFullScreenOnly.on = YES;
+    DPFullScreenOnly.progress = 1;
+    Relayout(&DPFullScreenOnly);
+    Check(NSEqualRects(f.page.frame, NSMakeRect(0, 5, 675, 595)), @"1.62 Full Screen Only: windowed page keeps its padding");
+    Check(f.rounded.layer.cornerRadius == 12, @"1.62 Full Screen Only: windowed page keeps Dia's corner radius");
+    Check(DPCornersRound(f.rounded.layer, NO) && DPCornersRound(f.rounded.layer, YES), @"1.62 Full Screen Only: windowed corners stay round");
+    DPFullScreenOnly.on = NO;
+    DPFullScreenOnly.progress = 0;
+    Relayout(&DPFullScreenOnly);
+    Check(NSEqualRects(f.page.frame, NSMakeRect(0, 0, 680, 600)) && f.rounded.layer.cornerRadius == 16,
+          @"1.62 Full Screen Only off: the page fills and grows its corners again");
+
+    SetPatches(NO, NO);
+    DPSquareSidebarCorners.on = NO;
+    DPSquareSidebarCorners.progress = 0;
+    Relayout(&DPEdgeToEdge);
+    Check(NSEqualRects(f.page.frame, NSMakeRect(0, 5, 675, 595)), @"1.62 off: Dia's padded page frame returns");
+    Check(f.rounded.layer.cornerRadius == 12 && f.container->cornerRadius == 10, @"1.62 off: Dia's corner radii come back");
+    Check(DPCornersRound(f.rounded.layer, NO) && DPCornersRound(f.rounded.layer, YES), @"1.62 off: all corners are round");
+
+    SetPatches(YES, NO);
+    DPSquareSidebarCorners.on = YES;
+    DPSquareSidebarCorners.progress = 1;
+    Relayout(&DPEdgeToEdge);
+    Check(NSEqualRects(f.page.frame, NSMakeRect(0, 0, 680, 600)) && f.rounded.layer.cornerRadius == 16,
+          @"1.62 on: the page fills and grows its corners after a toggle");
+    [f.container removeFromSuperview];
+    [window close];
+
+    _TtC6Window14PlatformWindow *top = MakeWindow(NSMakeSize(900, 600), NO);
+    PageFixture g = MakePageFixture(top, NSMakeRect(0, 42, 900, 558), NSMakeRect(5, 5, 890, 548));
+    Check(NSEqualRects(g.page.frame, NSMakeRect(0, 0, 900, 558)), @"1.62 top tabs: the page fills the content area below the tabs");
+    Check(!DPSidebarPage(g.container), @"1.62 top tabs: not treated as a sidebar page");
+    Check(g.rounded.layer.cornerRadius == 16 && DPCornersRound(g.rounded.layer, NO) && DPCornersRound(g.rounded.layer, YES),
+          @"1.62 top tabs: corners round at the grown radius");
+    Check(DPEdgeToEdge.verify(&DPEdgeToEdge) == nil && DPSquareSidebarCorners.verify(&DPSquareSidebarCorners) == nil,
+          @"1.62 top tabs: verifies pass");
+    [g.container removeFromSuperview];
+    [top close];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -693,8 +810,9 @@ int main(void) {
         TestSidebarHeaderFollowsToolbar();
         TestDia161Headers();
         TestSidebarCollapseAndTopTabs();
+        TestDia162PageView();
     }
     if (failures) return 1;
-    puts("PASS: per-window full-screen edge-to-edge, transitions, live toggles, corners, chat card, popover, pause, verify, off, and Dia 1.61 headers and panes");
+    puts("PASS: per-window full-screen edge-to-edge, transitions, live toggles, corners, chat card, popover, pause, verify, off, and Dia 1.61/1.62 layouts");
     return 0;
 }

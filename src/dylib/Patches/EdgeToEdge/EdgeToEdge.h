@@ -9,6 +9,7 @@ static const CACornerMask DPRightCorners = kCALayerMaxXMinYCorner | kCALayerMaxX
 static inline BOOL DPEdgeToEdgeActive(void) { return DPEdgeToEdge.on || DPEdgeToEdge.progress > 0 || DPWindowCorners.on; }
 
 NSValue *DPRequestedFrame(NSView *container);
+NSView *DPPageViewIn(NSView *container);
 CGFloat DPEdgeToEdgeAmount(NSView *view);
 BOOL DPWindowFullScreen(NSWindow *window);
 void DPRelayoutContainers(void);
