@@ -165,8 +165,21 @@ if [ -z "$run" ]; then
         [ -n "$run" ] && break
     done
 fi
-[ -n "$run" ] && gh run watch "$run" -R "$repo" --exit-status --interval 15 >/dev/null ||
+# GitHub can take over a minute to list the tag's own run, so there may be two by now. The later one would replace the
+# zip after it's published, so only one may finish.
+cancel_others() {
+    for other in $(gh run list -R "$repo" -w release.yml -L 10 --json databaseId,createdAt,status \
+        --jq ".[] | select(.createdAt >= \"$started\" and .status != \"completed\" and .databaseId != $run) | .databaseId"); do
+        gh run cancel "$other" -R "$repo" || return 1
+        gh run watch "$other" -R "$repo" --interval 15 >/dev/null || return 1
+    done
+}
+build_done() { gh run watch "$run" -R "$repo" --exit-status --interval 15 >/dev/null; }
+# A run also fails when GitHub has no Mac free for 15 minutes, so it gets a second try.
+[ -n "$run" ] && { build_done || { gh run rerun "$run" -R "$repo" && sleep 10 && build_done; }; } ||
     fail "The Release workflow didn't build $tag${run:+ (run $run)}." "The draft release $tag waits on GitHub; rerun Release for it, then publish it."
+cancel_others ||
+    fail "A second Release run for $tag couldn't be stopped." "The draft release $tag waits on GitHub; once only one run is left, publish it."
 gh release view "$tag" -R "$repo" --json assets --jq '.assets[].name' | grep -qx DiaTweaks.zip ||
     fail "Release finished without putting DiaTweaks.zip on $tag." "The draft release $tag waits on GitHub."
 gh release edit "$tag" -R "$repo" --draft=false --latest >/dev/null ||
