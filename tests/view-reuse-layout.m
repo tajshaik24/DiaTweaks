@@ -4,7 +4,6 @@
 #import "StdPatch/StdPatch.h"
 #import "StdPatch/Hide.h"
 #import "Patches/EdgeToEdge/EdgeToEdge.h"
-#import "Patches/HideVerticalTabGlow/HideVerticalTabGlow.h"
 #import "Patches/HideToolbar/HideToolbar.h"
 #import "Patches/PullRequestRepo/PullRequestRepo.h"
 #import "Patches/CompactTabRows/CompactTabRows.h"
@@ -35,7 +34,8 @@ static NSString *DPTestSuiteName(void) {
 @end
 
 DPPatch DPTranslucentSidebar, DPCompactWithChat, DPLittleDia, DPLittleDiaRemember;
-DPPatch DPHideToolbar, DPShowLoadingProgress;
+DPPatch DPHideToolbar, DPShowLoadingProgress, DPHideTrafficLights, DPWindowControlsInSidebar, DPHideSidebarButton;
+BOOL DPTabsAtTop(NSWindow *window) { return NO; }
 NSHashTable<NSView *> *DPPanes;
 NSHashTable<NSView *> *DPHideHosts;
 
@@ -1180,28 +1180,6 @@ static void TestPlainTabGlowLittleDiaAndTurnOffAI(void) {
     [fill updateLayer];
     Check(titlePart.appearance == nil, @"PlainTab: recycled light tab never inherits previous dark tab's DarkAqua");
 
-    Class glassCls = NSClassFromString(@"NSGlassEffectView");
-    if (glassCls) {
-        _TtC10TabSidebar15SidebarRootView *sidebar = [[_TtC10TabSidebar15SidebarRootView alloc] initWithFrame:NSMakeRect(0, 0, 220, 400)];
-        _TtC5TabUIP33_903BE4B7F5DFD8B21A7A465D1A9EF8E412TabShapeView *vshape =
-            [[_TtC5TabUIP33_903BE4B7F5DFD8B21A7A465D1A9EF8E412TabShapeView alloc] initWithFrame:NSMakeRect(0, 0, 200, 32)];
-        [sidebar addSubview:vshape];
-        [win.contentView addSubview:sidebar];
-
-        DPHideVerticalTabGlow.on = YES;
-        // Do NOT call [vshape layout]; ONLY add NSGlassEffectView directly!
-        NSView *glass = [[glassCls alloc] initWithFrame:vshape.bounds];
-        [vshape addSubview:glass];
-        Check(glass.hidden, @"HideVerticalTabGlow: glass moving into vertical shape is hidden");
-
-        win.fakeVisible = NO;
-        DPHideVerticalTabGlow.on = NO;
-        DPHideVerticalTabGlow.apply(&DPHideVerticalTabGlow);
-        Check(!glass.hidden && !DPHasTabOverride(glass),
-              @"HideVerticalTabGlow: glass-only styled shape in minimized window restores on toggle-off");
-        win.fakeVisible = YES;
-    }
-
     _TtC5Popup19PlatformPopupWindow *popup = [[_TtC5Popup19PlatformPopupWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 400, 300)
                                                                                                styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     popup.useFakeStyleMask = YES;
@@ -1315,7 +1293,6 @@ int main(void) {
         DPTidyTabs.install();
         DPSidebarGrain.install();
         DPPlainSelectedTab.install();
-        DPHideVerticalTabGlow.install();
         DPCompactCommandBar.install();
         DPInstallLittleDiaWindows();
         DPInstallLittleDiaOver();

@@ -85,7 +85,7 @@ DP_PATCH(DPNarrowerSidebar) {
     .order = 78,
     .title = @"Narrower Sidebar",
     .detail = @"Let the sidebar shrink to 164 points, so favorites sit two to a row.",
-    .symbol = @"arrow.left.and.right.square",
+    .symbol = @"arrow.left.and.right.square.fill",
     .tint = @"systemTealColor",
     .section = @"Sidebar & Tab Bar",
     .classes = DPClasses(DPDiaSidebarController),

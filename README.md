@@ -67,17 +67,17 @@ They're grouped as they are in Settings:
 
 | Section | What the tweaks there change |
 |---|---|
-| Page | The padding and corners around web pages, saving them, and the mouse's back and forward buttons |
+| Page | The padding and corners around web pages, and saving them |
 | Toolbar | The toolbar, its buttons and the address field |
 | Sidebar & Tab Bar | The sidebar, pinned tabs and tab groups |
 | Horizontal Tabs | Pinned tabs and the profile box beside the window buttons when tabs are at the top (this fork only) |
-| Profiles | Profile emoji and colors, the private window theme, switching with ⌘1–9, and deleting profiles from the sidebar |
+| Profiles | Profile emoji and colors, and switching with ⌘1–9 |
 | Tabs | Grouping, unloading, closing and reopening tabs |
 | Command Bar | The command bar and what it suggests |
 | New Tab Page | What the new tab page shows |
 | AI | Turning off Dia's AI, all at once or one part at a time |
 | Window | How the window looks and behaves |
-| App | Launch flags, the Dock icon and the tweaks you write yourself |
+| App | The Dock icon and the tweaks you write yourself |
 | Passwords | Password managers and passkeys |
 | Links | Opening links in Little Dia or Peek, and the address shown on hover |
 | Network | Getting past networks that block sites by name |

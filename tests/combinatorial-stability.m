@@ -21,15 +21,14 @@
 #import "Patches/CommandBar/HideTab.h"
 #import "Patches/CommandBar/Tabs.h"
 #import "Patches/CommandBar/AutoPip.h"
-#import "Patches/Peek/Peek.h"
+#import "Patches/NativePeek/NativePeek.h"
 #import "Patches/PeekAnimation/PeekAnimation.h"
 #import "Patches/PeekChat/PeekChat.h"
-#import "Patches/PeekTabIndicator/PeekTabIndicator.h"
 #import "Patches/PeekPreload/PeekPreload.h"
 #import "Patches/LittleDia/LittleDia.h"
 #import "Patches/UnloadTab/Pages.h"
 #import "Patches/UnloadTab/Recent.h"
-#import "Patches/LaunchFlags/LaunchFlags.h"
+#import "LaunchFlags/LaunchFlags.h"
 
 #pragma mark - Isolated Defaults & SafeMode Path
 
@@ -96,6 +95,7 @@ void *swift_unknownObjectWeakLoadStrong(void *ref) {
     return shared;
 }
 - (void)check:(void (^)(void))done {}
+- (void)checkNow:(void (^)(void))done {}
 - (void)checkAutomatically:(void (^)(void))done {}
 - (BOOL)available:(NSString *)part { return NO; }
 - (BOOL)staged:(NSString *)part { return NO; }
@@ -200,49 +200,9 @@ CGFloat DPParkedHeight(NSCollectionViewLayout *layout) { return 0; }
 BOOL DPIsLeftOutRow(NSCollectionView *list, NSIndexPath *path) { return NO; }
 NSCollectionViewLayoutAttributes *DPClosedAttributes(NSCollectionViewLayout *layout, NSCollectionViewLayoutAttributes *attributes) { return attributes; }
 
-// Peek UI helper stubs (Peek.m + Keys.m + Chat.m + ChatContext.m + Card.m + Pages.m + Visibility.m + Motion.m + Selection.m + Tab.m + Zoom.m are real)
-const CGFloat DPPeekToolbarHeight = 36;
-static int gPeekEditAddressCalls;
-NSView *DPPeekControls(id target, SEL action) { return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 36, 120)]; }
-void DPPeekResetControlHints(NSView *controls) {}
-NSView *DPPeekToolbarFor(id page) { return [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 36)]; }
-void DPPeekAddToolbar(DPPeekCard *peek) {
-    if (!peek.toolbar) {
-        peek.toolbar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 36)];
-        [peek.card addSubview:peek.toolbar];
-    }
-}
-CGFloat DPPeekToolbarInset(DPPeekCard *peek) { return peek.toolbar ? DPPeekToolbarHeight : 0; }
-void DPPeekPlaceToolbar(DPPeekCard *peek) {}
-void DPPeekNavigate(id page, DPPeekStep step) {}
-NSView *DPPeekToolbarAddress(NSView *toolbar) { return nil; }
-NSView *DPPeekAddressFor(id page) { return nil; }
-NSView *DPPeekGlowFor(id page) { return nil; }
-void DPPeekRefreshAddress(NSView *address) {}
-void DPPeekEditAddress(NSView *address) {}
-BOOL DPPeekEditingAddress(NSView *address) { return NO; }
-void DPPeekEditToolbarAddress(DPPeekCard *peek) { gPeekEditAddressCalls++; }
-BOOL DPPeekCopyURL(DPPeekCard *peek, NSEvent *event) { return NO; }
-BOOL DPPeekIsShortcut(NSEvent *event, NSMenuItem *item) { return NO; }
-BOOL DPPeekFindShortcut(DPPeekCard *peek, NSEvent *event, NSEventModifierFlags mods) { return NO; }
-BOOL DPPeekHideFind(DPPeekCard *peek) { return NO; }
-void DPPeekInstallCursor(void) {}
-void DPPeekLayoutHints(NSView *controls, CGFloat availableRight) {}
-void DPPeekHideDragZone(void) {}
-CATransform3D DPPeekScaled(NSView *view, CGFloat scale) { return CATransform3DMakeScale(scale, scale, 1); }
 NSString *DPDomainKey(NSString *address) { return address ? [NSURL URLWithString:address].host.lowercaseString : nil; }
 NSString *DPRegistrableDomain(NSString *host) { return host; }
-double DPPeekDarkness(void) { return 0.35; }
-double DPPeekResponse(void) { return 0.3; }
 BOOL DPSamplesProgressColors;
-BOOL DPPeekGenie(void) { return NO; }
-BOOL DPPeekShowsToolbar(void) { return YES; }
-NSArray<NSView *> *DPPeekSettingsRows(void) { return @[]; }
-double DPPeekSetting(NSString *key, double fallback) { return fallback; }
-NSView *DPPeekSwitchRow(NSString *title, NSString *detail, NSString *key, double fallback, void (*changed)(void)) { return [NSView new]; }
-NSView *DPPeekSliderRow(NSString *title, NSString *key, double fallback, double min, double max, double scale, NSString *unit, void (*changed)(void)) { return [NSView new]; }
-DPPatch DPPeekPinnedLinks = { .key = @"peekPinnedLinks", .title = @"Peek Pinned Links", .detail = @"", .symbol = @"eye", .tint = @"systemMintColor", .requires = @"peek" };
-BOOL DPPeekPinnedNative;
 
 #pragma mark - Global Test Harness State & Helpers
 
@@ -1176,11 +1136,9 @@ static void TestHookChainsAndDPIsHooked(void) {
 
     DPPatch *privTheme = DPPatchNamed(@"privateWindowTheme");
     DPPatch *colorPicker = DPPatchNamed(@"profileColorPicker");
-    DPPatch *peek = DPPatchNamed(@"peek");
-    Check(privTheme && colorPicker && peek, @"core stacked patches registered in DPPatches");
+    Check(privTheme && colorPicker, @"core stacked patches registered in DPPatches");
     Check(privTheme->verify(privTheme) == nil, @"PrivateWindowTheme verify succeeds while stacked with ProfileColorPicker");
     Check(colorPicker->verify(colorPicker) == nil, @"ProfileColorPicker verify succeeds while stacked with PrivateWindowTheme");
-    Check(peek->verify(peek) == nil, @"Peek verify succeeds while stacked with GroupTabs/Tracking");
 }
 
 #pragma mark - Test 2: Cluster A (Toolbar, Address Field, Chrome, Corners)
@@ -1266,10 +1224,12 @@ static void TestClusterAToolbarChrome(void) {
     Check(b.window.fakeCornerRadius == 26, @"WindowCorners sets window radius to 26");
 
     DPSetTweaksPaused(YES, nil);
+    Check(DPPumpUntil(^BOOL { return DPEdgeToEdge.progress == 0 && DPWindowCorners.progress == 0; }), @"Pause Tweaks eases Edge-to-Edge out");
     [b.sidebarController viewWillLayout];
     [b.sidebarHeader layout];
     [b.pane layout];
     [b.container layout];
+    Check(NSEqualRects(b.container.frame, NSMakeRect(220, 6, 734, 628)), @"Pause Tweaks puts the page back where Dia had it");
     Check(b.window.fakeCornerRadius == 10, @"Pause Tweaks restores WindowCorners radius");
     Check(!b.trafficLights.hidden && fabs(NSMinX(b.headerStack.frame) - 16) < 0.5, @"Pause Tweaks restores HideTrafficLights and header stack");
     Check(fabs(b.container.layer.cornerRadius - 10) < 0.5, @"Pause Tweaks restores container corner radius");
@@ -1384,7 +1344,7 @@ static void TestClusterBThemeMaterialTint(void) {
     gMockKeyWindow = nil;
 }
 
-#pragma mark - Test 4: Cluster C (Menus, Escape/Shortcut Priority, CollapsePinned x CommandBar, Tracking x Peek)
+#pragma mark - Test 4: Cluster C (Menus, Escape/Shortcut Priority, CollapsePinned x CommandBar, Tracking)
 
 static void TestClusterCMenusOverlaysAndLayout(void) {
     ResetAllPatchesOff();
@@ -1482,17 +1442,10 @@ static void TestClusterCMenusOverlaysAndLayout(void) {
     Check([webMenu itemWithTitle:@"Open Link in Little Dia"] == nil, @"stale Little Dia link item is stripped on menu reuse");
     DPLittleDia.on = NO;
 
-    SetPatchImmediate(@"peek", YES, YES);
     SetPatchImmediate(@"commandBar", YES, YES);
     DPLittleDia.on = YES;
     SetPatchImmediate(@"littleDiaEscapeCloses", YES, YES);
     [gLittleDiaWindows addObject:b.window];
-
-    DPCombWebContents *peekPage = [objc_getClass(DPDiaWebContents) new];
-    peekPage.url = [NSURL URLWithString:@"https://example.com/peek"];
-    DPPeekCard *peekCard = DPPeekShowCard(b.window, peekPage, nil, NSZeroRect);
-    DPPeekAddToolbar(peekCard);
-    Check(peekCard && DPPeekCardIn(b.window) == peekCard, @"Peek card mounts cleanly on window");
 
     DPCommandBarOverlay *overlay = [[DPCommandBarOverlay alloc] initWithFrame:b.window.contentView.bounds];
     overlay.host = b.window;
@@ -1505,28 +1458,16 @@ static void TestClusterCMenusOverlaysAndLayout(void) {
     NSWindow *fakeSheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     b.window.fakeSheet = fakeSheet;
     NSEvent *esc = MakeKeyEvent(b.window, @"\x1b", kVK_Escape, 0);
-    NSEvent *cmdW = MakeKeyEvent(b.window, @"w", kVK_ANSI_W, NSEventModifierFlagCommand);
     Check(DispatchToKeyMonitors(esc, NO) == esc && DispatchToKeyMonitors(esc, YES) == esc,
           @"attached sheet preserves Escape across all key monitors in both orders");
-    Check(DPPeekHandleKeyEvent(peekCard, cmdW) == cmdW, @"Peek yields Cmd+W when attached sheet is open");
-    Check(!peekCard.closing && !b.window.closeCalled, @"attached sheet protects Peek and LittleDia from Escape");
+    Check(!b.window.closeCalled, @"attached sheet protects LittleDia from Escape");
     b.window.fakeSheet = nil;
 
-    Check(DPPeekHandleKeyEvent(peekCard, esc) == esc, @"Peek yields Escape when CommandBarOverlay is visible above it");
-    Check(DPPeekHandleKeyEvent(peekCard, cmdW) == cmdW, @"Peek yields Cmd+W when CommandBarOverlay is visible above it");
-    Check(DispatchToKeyMonitors(esc, YES) == esc || (!peekCard.closing && !b.window.closeCalled),
-          @"LittleDia Escape monitor yields while CommandBarOverlay and Peek are open");
-    Check(!peekCard.closing && !b.window.closeCalled, @"Peek and LittleDia stay open while CommandBarOverlay is active");
+    Check(DispatchToKeyMonitors(esc, YES) == esc || !b.window.closeCalled, @"LittleDia Escape monitor yields while CommandBarOverlay is open");
+    Check(!b.window.closeCalled, @"LittleDia stays open while CommandBarOverlay is active");
 
     [overlay removeFromSuperview];
     DPSet(b.window, &DPOverlayKey, nil);
-    gPeekEditAddressCalls = 0;
-    NSEvent *cmdL = MakeKeyEvent(b.window, @"l", kVK_ANSI_L, NSEventModifierFlagCommand);
-    Check(DispatchToKeyMonitors(cmdL, NO) == nil && gPeekEditAddressCalls == 1,
-          @"CommandBar yields Cmd+L to open Peek toolbar across full key monitor chain");
-    Check(DispatchToKeyMonitors(esc, NO) == nil && peekCard.closing && !b.window.closeCalled,
-          @"Escape closes Peek first without closing LittleDia behind it");
-    DPPeekCloseAll();
 
     b.window.closeCalled = NO;
     Check(DispatchToKeyMonitors(esc, NO) == nil && b.window.closeCalled,
@@ -1720,18 +1661,17 @@ static void TestNativePeekVersionContract(void) {
     DPPatch *anim = DPPatchNamed(@"peekAnimation");
     DPPatch *chat = DPPatchNamed(@"peekChat");
     DPPatch *preload = DPPatchNamed(@"peekPreload");
-    DPPatch *indicator = DPPatchNamed(@"peekTabIndicator");
-    Check(anim && chat && preload && indicator, @"all four native Peek patches are registered");
+    Check(anim && chat && preload, @"all three native Peek patches are registered");
 
     if (gDiaVersion == DPCombDia158) {
         Check(!objc_getClass(DPDiaPeekHostView) && !objc_getClass(DPDiaPeekViewController) &&
               !objc_getClass(DPDiaPeekHostView160) && !objc_getClass(DPDiaPeekViewController160),
               @"Dia 1.58 mode registers neither 1.59 nor 1.60 Peek classes");
         Check(!DPPeekKnowsHost(), @"DPPeekKnowsHost is NO when neither Peek class pair exists");
-        Check(anim->unavailable && chat->unavailable && preload->unavailable && indicator->unavailable,
-              @"all four native Peek tweaks mark unavailable on Dia 1.58");
-        Check(!anim->on && !chat->on && !preload->on && !indicator->on,
-              @"all four native Peek tweaks stay off on Dia 1.58");
+        Check(anim->unavailable && chat->unavailable && preload->unavailable,
+              @"all three native Peek tweaks mark unavailable on Dia 1.58");
+        Check(!anim->on && !chat->on && !preload->on,
+              @"all three native Peek tweaks stay off on Dia 1.58");
         return;
     }
 
@@ -1743,13 +1683,13 @@ static void TestNativePeekVersionContract(void) {
           @"only this Dia's Peek host and controller classes are registered");
     Check(!strcmp(DPPeekHostViewName(), expectedHost) && !strcmp(DPPeekViewControllerName(), expectedCtrl),
           @"DPPeekHostViewName and DPPeekViewControllerName resolve this Dia's classes");
-    Check(!anim->unavailable && !chat->unavailable && !preload->unavailable && !indicator->unavailable,
-          @"all four native Peek tweaks stay available on this Dia");
+    Check(!anim->unavailable && !chat->unavailable && !preload->unavailable,
+          @"all three native Peek tweaks stay available on this Dia");
     Check(DPPeekKnowsHost() && DPPeekHostClass == objc_getClass(expectedHost),
           @"DPPeekKnowsHost binds this Dia's Peek host class");
 
-    DPPatch *patches[] = { anim, chat, preload, indicator };
-    for (int i = 0; i < 4; i++)
+    DPPatch *patches[] = { anim, chat, preload };
+    for (int i = 0; i < 3; i++)
         Check(patches[i]->verify(patches[i]) == nil, [NSString stringWithFormat:@"%@ verify passes while off", patches[i]->key]);
 
     DPMockWindowBundle *b = BuildMockWindow(NO, YES, @"space-peek", @[ (id)NSColor.systemBlueColor.CGColor ]);
@@ -1803,7 +1743,6 @@ static void TestNativePeekVersionContract(void) {
     SetPatchImmediate(@"peekAnimation", YES, YES);
     SetPatchImmediate(@"peekChat", YES, YES);
     SetPatchImmediate(@"peekPreload", YES, YES);
-    SetPatchImmediate(@"peekTabIndicator", YES, YES);
 
     [b.pane addSubview:host];
     [host layout];
@@ -1815,12 +1754,11 @@ static void TestNativePeekVersionContract(void) {
     Check(anim->verify(anim) == nil, @"peekAnimation verify passes while on with a mounted Peek host");
     Check(chat->verify(chat) == nil, @"peekChat verify passes while on with a mounted Peek host");
     Check(preload->verify(preload) == nil, @"peekPreload verify passes while on with a mounted Peek host");
-    Check(indicator->verify(indicator) == nil, @"peekTabIndicator verify passes while on with a mounted Peek host");
 
     [host removeFromSuperview];
     ResetAllPatchesOff();
-    Check(anim->verify(anim) == nil && chat->verify(chat) == nil && preload->verify(preload) == nil && indicator->verify(indicator) == nil,
-          @"all four native Peek tweaks verify cleanly after turning off");
+    Check(anim->verify(anim) == nil && chat->verify(chat) == nil && preload->verify(preload) == nil,
+          @"all three native Peek tweaks verify cleanly after turning off");
 
     [b.window close];
     gMockWindows = nil;
@@ -1843,8 +1781,8 @@ static void TestPermutationAndPauseStress(void) {
         @"squareSidebarCorners", @"profileColorPicker", @"privateWindowTheme",
         @"windowMaterial", @"translucentSidebar", @"hidePinnedTabBorder",
         @"hideTabGroupBackground", @"unloadTab", @"groupTabsByDomain",
-        @"collapsePinned", @"compactTabRows", @"commandBar", @"peek",
-        @"peekAnimation", @"peekChat", @"peekPreload", @"peekTabIndicator"
+        @"collapsePinned", @"compactTabRows", @"commandBar",
+        @"peekAnimation", @"peekChat", @"peekPreload"
     ];
 
     @autoreleasepool {
@@ -1912,7 +1850,6 @@ static void TestPermutationAndPauseStress(void) {
 
         DPSetProfileHexForSpace(@"space-stress", nil);
         ResetAllPatchesOff();
-        DPPeekCloseAll();
         [norm.window close];
         [priv.window close];
         gMockWindows = nil;
@@ -1986,6 +1923,7 @@ static void TestCornerHeaderHideToolbarEdgeToEdgeMatrix(void) {
         NSRect stockSb = sbRow.frame;
         Check(NSEqualRects(stockCorner, NSMakeRect(18, 7, 104, 34)), @"corner matrix: stock corner row");
         Check(NSEqualRects(stockSb, NSMakeRect(18, 9, 166, 34)), @"corner matrix: stock sidebar row");
+        NSRect stockClose = DPCloseButtonInWindow(cornerLights);
 
         for (int mask = 0; mask < 8; mask++) {
             BOOL e2e = (mask & 1) != 0;
@@ -2001,9 +1939,13 @@ static void TestCornerHeaderHideToolbarEdgeToEdgeMatrix(void) {
                       [NSString stringWithFormat:@"corner matrix mask=%d (e2e=%d hide=%d compact=%d): close at (14,14), got (%.1f,%.1f)",
                                                  mask, e2e, hide, compact, NSMinX(close), NSMinY(close)]);
             } else if (e2e) {
-                Check(fabs(NSMinX(close) - 18) < 0.5 && NSMinY(close) >= 12.5 && NSMinY(close) <= 14.5,
-                      [NSString stringWithFormat:@"corner matrix e2e-only: close at (18, 13..14), got (%.1f,%.1f)",
+                CGFloat lift = NSMinY(stockClose) - NSMinY(close);
+                Check(NSMinY(close) >= 12.5 && NSMinY(close) <= 14.5,
+                      [NSString stringWithFormat:@"corner matrix e2e-only: close up at y 13..14, got (%.1f,%.1f)",
                                                  NSMinX(close), NSMinY(close)]);
+                Check(lift > 0 && fabs(NSMinX(close) - (NSMinX(stockClose) - lift)) < 0.5,
+                      [NSString stringWithFormat:@"corner matrix e2e-only: close moves left as far as it went up (%.1f from x %.1f), got (%.1f,%.1f)",
+                                                 lift, NSMinX(stockClose), NSMinX(close), NSMinY(close)]);
             } else {
                 Check(NSEqualRects(cornerRow.frame, stockCorner) && NSEqualRects(sbRow.frame, stockSb),
                       @"corner matrix all-off: exact stock frames");

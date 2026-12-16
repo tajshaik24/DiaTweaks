@@ -1009,6 +1009,14 @@ static BOOL rebuildLocalTweaks(void) {
     return YES;
 }
 
+static void adoptOptionalTweaks(void) {
+    NSString *output = nil;
+    BOOL ok = run(@[ inHome(@"bin/diapatch"), @"local", @"adopt" ], &output) == 0;
+    NSString *text = trimmed(output);
+    if (ok && text.length) say(@"%@", text);
+    else if (!ok) note(@"couldn't move tweaks you had on to your local tweaks: %@", text.length ? text : @"run `diatweaks local available`");
+}
+
 static BOOL applyTweaks(void) {
     NSString *problem;
     NSDictionary *latest = stagedRelease() ? latestTweaks(15, &problem) : nil;
@@ -1053,7 +1061,10 @@ static BOOL applyTweaks(void) {
     }
     ok = ok && moveBundle([gStagedTweaks stringByAppendingPathComponent:@"release.plist"], inHome(@"release.plist"));
     sigprocmask(SIG_SETMASK, &previous, NULL);
-    if (ok) rebuildLocalTweaks();
+    if (ok) {
+        adoptOptionalTweaks();
+        rebuildLocalTweaks();
+    }
     return ok && removeTree(gStagedTweaks) && say(@"installed DiaTweaks %@", tag);
 }
 
@@ -1087,7 +1098,11 @@ static BOOL apply(void) {
     DPRegisterApp(gApp);
     if (!env("DIAPATCH_HOME")) DPMigratePrefs();
     forgetScreenRecordingIfResigned(signature);
-    return say(@"installed patched Dia %@ at %@", versionOf(gApp), gApp);
+    say(@"installed patched Dia %@ at %@", versionOf(gApp), gApp);
+    if (![signature isEqual:signatureOf(gApp)])
+        say(@"When Dia opens, macOS will ask for your Mac password so Dia can use \"Dia Safe Storage\", the key it encrypts your saved "
+            @"passwords and cookies with. DiaTweaks signed Dia on this Mac, so macOS checks once more: enter your password and click Always Allow.");
+    return YES;
 }
 
 static BOOL applyChosen(BOOL dia, BOOL tweaks) {
@@ -1124,6 +1139,7 @@ static BOOL install(BOOL relaunch) {
     removeRelay();
     DPForgetApp(gPristine);
     if (!build(gPristine)) return NO;
+    adoptOptionalTweaks();
     if (appRunning() && relaunch) {
         run(@[ @"/usr/bin/osascript", @"-e", @"tell application id \"company.thebrowser.dia\" to quit" ], NULL);
         waitForQuit(0);

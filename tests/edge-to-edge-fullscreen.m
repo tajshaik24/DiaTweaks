@@ -6,8 +6,9 @@
 
 BOOL DPTesting = YES;
 BOOL DPPaused, DPPausedAtLaunch;
-DPPatch DPWindowCorners;
+DPPatch DPWindowCorners, DPHideTrafficLights, DPWindowControlsInSidebar, DPHideSidebarButton;
 CGFloat DPWindowCornerGrowth(NSWindow *window) { return 0; }
+BOOL DPTabsAtTop(NSWindow *window) { return NO; }
 BOOL DPAnimating(void) { return NO; }
 
 @interface _TtC6Window14PlatformWindow : NSWindow
@@ -64,8 +65,19 @@ BOOL DPAnimating(void) { return NO; }
 
 @interface _TtC10TabSidebar17SidebarHeaderView : NSView
 @end
+static int headerLayouts;
 @implementation _TtC10TabSidebar17SidebarHeaderView
-- (void)layout {}
+- (void)layout { headerLayouts++; }
+@end
+
+@interface _TtC10TabSidebar17SidebarCornerView : NSView
+@end
+@implementation _TtC10TabSidebar17SidebarCornerView
+@end
+
+@interface _TtCC15TabPresentation27TabPaneLayoutViewController13PaneFrameView : NSView
+@end
+@implementation _TtCC15TabPresentation27TabPaneLayoutViewController13PaneFrameView
 @end
 
 CGFloat DPRowLift(NSRect row, NSRect toolbar, CGFloat moved);
@@ -434,6 +446,9 @@ static void TestSidebarHeaderFollowsToolbar(void) {
     Check(fabs(lifted - DPWindowPadding) < 0.01, ([NSString stringWithFormat:@"header: Edge-to-Edge lifted the toolbar by its padding (%.1f)", lifted]));
     Check(fabs(TopOf(row, window) - TopOf(f.bar, window)) < 0.01,
           ([NSString stringWithFormat:@"header: the row follows the toolbar up (row %.1f, toolbar %.1f)", TopOf(row, window), TopOf(f.bar, window)]));
+    Check(fabs((NSMinX(stock) - NSMinX(row.frame)) - DPWindowPadding) < 0.01,
+          ([NSString stringWithFormat:@"header: the row moves left as far as it went up (x %.1f, stock %.1f)", NSMinX(row.frame), NSMinX(stock)]));
+    Check(NSWidth(row.frame) == NSWidth(stock) && NSHeight(row.frame) == NSHeight(stock), @"header: moving the row keeps its size");
     NSRect up = row.frame;
     [header layout];
     Check(NSEqualRects(row.frame, up), @"header: laying out again doesn't lift it twice");
@@ -449,6 +464,129 @@ static void TestSidebarHeaderFollowsToolbar(void) {
     Check(NSEqualRects(row.frame, stock), @"header: off puts Dia's exact row frame back");
     [header removeFromSuperview];
     [f.container removeFromSuperview];
+}
+
+static void RunMain(NSTimeInterval seconds) {
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+static NSStackView *AddHeader(NSView *parent, NSRect frame, NSRect row) {
+    _TtC10TabSidebar17SidebarHeaderView *header = [[_TtC10TabSidebar17SidebarHeaderView alloc] initWithFrame:frame];
+    NSStackView *stack = [[NSStackView alloc] initWithFrame:row];
+    [header addSubview:stack];
+    [parent addSubview:header];
+    return stack;
+}
+
+static NSView *AddPane(Fixture f, NSRect frame) {
+    NSView *pane = [[_TtCC15TabPresentation27TabPaneLayoutViewController13PaneFrameView alloc] initWithFrame:frame];
+    NSView *clip = [[NSView alloc] initWithFrame:pane.bounds];
+    clip.wantsLayer = YES;
+    clip.layer.masksToBounds = YES;
+    clip.layer.cornerRadius = 10;
+    [pane addSubview:clip];
+    [f.rounded addSubview:pane positioned:NSWindowBelow relativeTo:nil];
+    return clip;
+}
+
+static void TestDia161Headers(void) {
+    for (NSView *c in DPFindViews(DPDiaContentContainer)) [c removeFromSuperview];
+    SetPatches(NO, NO);
+    DPHideTrafficLights.on = NO;
+    _TtC6Window14PlatformWindow *window = MakeWindow(NSMakeSize(900, 600), NO);
+    NSRect open = NSMakeRect(220, 6, 674, 588), closed = NSMakeRect(6, 6, 888, 588);
+    Fixture f = MakeFixture(window, open);
+    f.rounded.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    f.bar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    NSView *clip = AddPane(f, f.rounded.bounds);
+    NSRect sidebarStock = NSMakeRect(18, 7, 166, 34), cornerStock = NSMakeRect(18, 7, 104, 34);
+    NSStackView *sidebarRow = AddHeader(window.contentView, NSMakeRect(0, 550, 220, 50), sidebarStock);
+    _TtC10TabSidebar17SidebarCornerView *corner = [[_TtC10TabSidebar17SidebarCornerView alloc] initWithFrame:NSMakeRect(0, 550, 128, 50)];
+    [window.contentView addSubview:corner];
+    NSStackView *cornerRow = AddHeader(corner, corner.bounds, cornerStock);
+    NSView *sidebarHeader = sidebarRow.superview, *cornerHeader = cornerRow.superview;
+    [sidebarHeader layout];
+    [cornerHeader layout];
+    Check(NSEqualRects(f.container.frame, open) && NSEqualRects(cornerRow.frame, cornerStock), @"1.61: off at launch leaves Dia alone");
+
+    SetPatches(YES, NO);
+    DPSquareSidebarCorners.on = YES;
+    Relayout(&DPEdgeToEdge);
+    Check(NSEqualRects(f.container.frame, NSMakeRect(220, 0, 680, 600)), @"1.61: turning on while Dia runs lifts web content it placed while off");
+    Check(sidebarHeader.needsLayout && cornerHeader.needsLayout, @"1.61: turning on lays out headers it never saw while on");
+    [sidebarHeader layout];
+    [cornerHeader layout];
+    CGFloat lift = 26 - TopOf(f.bar, window);
+    Check(fabs(lift - DPWindowPadding) < 0.01, @"1.61: the toolbar went up by its padding");
+    Check(fabs(TopOf(cornerRow, window) - TopOf(f.bar, window)) < 0.01,
+          ([NSString stringWithFormat:@"1.61 sidebar open: the corner row follows the toolbar up (row %.1f, toolbar %.1f)", TopOf(cornerRow, window), TopOf(f.bar, window)]));
+    Check(NSMinX(cornerRow.frame) == NSMinX(cornerStock) - lift && NSMinX(sidebarRow.frame) == NSMinX(sidebarStock) - lift,
+          ([NSString stringWithFormat:@"1.61 sidebar open: both rows move left as far as they went up (corner x %.1f, sidebar x %.1f)", NSMinX(cornerRow.frame), NSMinX(sidebarRow.frame)]));
+    Check(fabs(TopOf(sidebarRow, window) - TopOf(f.bar, window)) < 0.01, @"1.61 sidebar open: the sidebar's own row follows too");
+
+    Check(!DPCornersRound(clip.layer, NO) && DPCornersRound(clip.layer, YES), @"1.61 sidebar open: the pane's corners by the sidebar go square, the window side stays round");
+    NSView *right = AddPane(f, NSMakeRect(337, 0, 343, 600));
+    f.container.frame = open;
+    Check(DPCornersRound(right.layer, NO), @"1.61 split: a pane away from the sidebar keeps its round corners");
+    [right.superview removeFromSuperview];
+
+    cornerHeader.needsLayout = NO;
+    f.container.frame = closed;
+    Check(NSEqualRects(f.container.frame, NSMakeRect(0, 0, 900, 600)), @"1.61 sidebar closed: the page fills the window");
+    Check(cornerHeader.needsLayout, @"1.61: sliding the toolbar sideways lays the corner header out again");
+    [cornerHeader layout];
+    Check(fabs(TopOf(cornerRow, window) - TopOf(f.bar, window)) < 0.01,
+          ([NSString stringWithFormat:@"1.61 sidebar closed: the corner row follows the toolbar up (row %.1f, toolbar %.1f)", TopOf(cornerRow, window), TopOf(f.bar, window)]));
+    Check(NSMinX(cornerRow.frame) == NSMinX(cornerStock) - lift, ([NSString stringWithFormat:@"1.61 sidebar closed: the corner row moves left by lift too (x %.1f)", NSMinX(cornerRow.frame)]));
+    Check(fabs(NSMinX([cornerRow convertRect:cornerRow.bounds toView:nil]) - NSMinX([sidebarRow convertRect:sidebarRow.bounds toView:nil])) < 0.5,
+          @"1.61: with Edge-to-Edge on, the row's x in the window is equal with sidebar open vs closed");
+    Check(!DPCornersRound(clip.layer, NO), @"1.61 sidebar closed: the pane's left corners stay square");
+
+    f.container.frame = open;
+    [cornerHeader layout];
+    Check(NSMinX(cornerRow.frame) == NSMinX(cornerStock) - lift, @"1.61 sidebar reopened: the corner row moves left again");
+    DPHideTrafficLights.on = YES;
+    [cornerHeader layout];
+    Check(NSMinX(cornerRow.frame) == NSMinX(cornerStock) && fabs(TopOf(cornerRow, window) - TopOf(f.bar, window)) < 0.01,
+          @"1.61 Hide Window Controls: the row still goes up but its x is left to that tweak");
+    DPHideTrafficLights.on = NO;
+
+    SetPatches(NO, NO);
+    Relayout(&DPEdgeToEdge);
+    [sidebarHeader layout];
+    [cornerHeader layout];
+    Check(NSEqualRects(f.container.frame, open), @"1.61 off: Dia's exact page frame comes back");
+    Check(NSEqualRects(cornerRow.frame, cornerStock) && NSEqualRects(sidebarRow.frame, sidebarStock), @"1.61 off: Dia's exact row frames come back");
+    Check(DPCornersRound(clip.layer, NO) && DPCornersRound(clip.layer, YES) && clip.layer.maskedCorners == (DPLeftCorners | DPRightCorners),
+          @"1.61 off: the pane's corners are Dia's again");
+    [sidebarHeader removeFromSuperview];
+    [corner removeFromSuperview];
+    [f.container removeFromSuperview];
+
+    SetPatches(YES, NO);
+    Fixture g = MakeFixture(window, open);
+    [g.bar removeFromSuperview];
+    NSStackView *row = AddHeader(window.contentView, NSMakeRect(0, 550, 128, 50), cornerStock);
+    NSView *header = row.superview;
+    g.rounded.frame = g.container.bounds;
+    [window.contentView layoutSubtreeIfNeeded];
+    Check(NSEqualRects(row.frame, cornerStock), @"1.61 launch: nothing to follow before the toolbar arrives");
+    headerLayouts = 0;
+    RunMain(0.4);
+    if (header.needsLayout) [header layout];
+    Check(headerLayouts > 0, @"1.61 launch: the header keeps trying while the lifted page has no toolbar yet");
+    g.bar.frame = NSMakeRect(0, NSHeight(g.rounded.bounds) - 40, NSWidth(g.rounded.bounds), 40);
+    [g.rounded addSubview:g.bar];  // Nothing tells the header, so only its own retry can line it up.
+    RunMain(0.4);
+    if (header.needsLayout) [header layout];  // AppKit may already have run it.
+    Check(fabs(TopOf(row, window) - TopOf(g.bar, window)) < 0.01,
+          ([NSString stringWithFormat:@"1.61 launch: the row lines up with the toolbar that arrived late (row %.1f, toolbar %.1f)", TopOf(row, window), TopOf(g.bar, window)]));
+    SetPatches(NO, NO);
+    Relayout(&DPEdgeToEdge);
+    [header layout];
+    [header removeFromSuperview];
+    [g.container removeFromSuperview];
+    [window close];
 }
 
 static void TestSidebarCollapseAndTopTabs(void) {
@@ -553,9 +691,10 @@ int main(void) {
         TestWindowClose();
         TestOffCost();
         TestSidebarHeaderFollowsToolbar();
+        TestDia161Headers();
         TestSidebarCollapseAndTopTabs();
     }
     if (failures) return 1;
-    puts("PASS: per-window full-screen edge-to-edge, transitions, live toggles, corners, chat card, popover, pause, verify, and off");
+    puts("PASS: per-window full-screen edge-to-edge, transitions, live toggles, corners, chat card, popover, pause, verify, off, and Dia 1.61 headers and panes");
     return 0;
 }

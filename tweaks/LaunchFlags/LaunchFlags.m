@@ -28,35 +28,17 @@ static NSString *DPLaunchFlagsProblem(NSString *text) {
     return ignored.count ? [NSString stringWithFormat:@"has “%@”, which isn’t a flag starting with --", ignored.firstObject] : nil;
 }
 
-static NSArray<NSString *> *DPPreviouslyApplied(void) {
-    NSArray *saved = [DPSettingsDefaults() arrayForKey:DPAppliedKey];
-    if (!saved.count) return @[];
-    NSMutableArray<NSString *> *flags = [NSMutableArray arrayWithCapacity:saved.count];
-    for (id item in saved)
-        if ([item isKindOfClass:NSString.class] && [item length]) [flags addObject:item];
-    return flags;
-}
-
-void DPDropStaleLaunchFlags(void) {
-    NSArray<NSString *> *previous = DPPreviouslyApplied();
-    if (!previous.count) return;
-    for (NSString *flag in previous) DPDropLaunchFlag(flag);
-    [DPSettingsDefaults() removeObjectForKey:DPAppliedKey];
-}
-
 static void DPInstallLaunchFlags(void) {
     gLaunchedFlags = @[];
     if (!DPLaunchFlags.on || DPPaused || DPSafeMode) {
         if (!DPSafeMode) DPDropStaleLaunchFlags();
         return;
     }
-    NSArray<NSString *> *previous = DPPreviouslyApplied();
     NSArray<NSString *> *flags = DPParseLaunchFlags(DPLaunchFlagsSavedText(), nil, nil);
-    for (NSString *flag in previous) DPDropLaunchFlag(flag);
+    DPDropStaleLaunchFlags();
     for (NSString *flag in flags) DPAddLaunchFlag(flag);
     gLaunchedFlags = flags;
     if (flags.count) [DPSettingsDefaults() setObject:flags forKey:DPAppliedKey];
-    else if (previous.count) [DPSettingsDefaults() removeObjectForKey:DPAppliedKey];
 }
 
 static void DPApplyLaunchFlags(DPPatch *patch) {

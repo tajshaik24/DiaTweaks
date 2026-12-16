@@ -20,6 +20,9 @@ __attribute__((constructor)) static void DPInit(void) {
     if (DPSafeMode == 2) return;
     DPMigrateSettings(DPSettingsDefaults());
     DPLoadPatches();
+    // Older diapatch updates never ran local adopt.
+    if (!DPSafeMode && !DPPaused && DPLocalAdoptPending())
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ DPLocalAdopt(NULL, NULL); });
     DPWatchSavedSettings();
     if (!DPSafeMode && !DPPaused) {
         DPInstallMenuGuard();  // First, so it sits next to AppKit beneath every tweak's menu hooks.

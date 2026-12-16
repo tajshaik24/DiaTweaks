@@ -335,7 +335,6 @@ static void DPInstallProfileEmoji(void) {
 DP_PATCH(DPProfileEmoji) {
     .key = @"profileEmoji",
     .order = 84,
-    .defaultOn = YES,
     .title = @"Profile Emoji",
     .detail = @"Show an emoji in place of each profile’s dot in the profile switcher. Choose them in Settings › Profiles.",
     .symbol = @"emoji.face.grinning.inverse face.smiling.inverse",
@@ -352,7 +351,7 @@ DP_PATCH(DPProfileEmojiCurrentOnly) {
     .defaultOn = NO,
     .title = @"Only on Current Profile",
     .detail = @"Show the emoji only for the active profile, keeping the other profiles as dots.",
-    .symbol = @"person.crop.circle",
+    .symbol = @"person.crop.circle.fill",
     .tint = @"systemRedColor",
     .requires = @"profileEmoji",
     .apply = DPApplyProfileEmojiCurrentOnly,

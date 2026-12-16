@@ -7,7 +7,7 @@
 #import "StdPatch/StdPatch.h"
 #import "Patches/CommandBar/Tabs.h"
 #import "Patches/LittleDia/LittleDia.h"
-#import "Patches/Peek/Peek.h"
+#import "Patches/NativePeek/NativePeek.h"
 #import "Patches/HideToolbar/HideToolbar.h"
 #import "Patches/SkipAccount/Startup.h"
 #import "Settings/Settings.h"
@@ -25,9 +25,7 @@ DPPatch DPLittleDia, DPLittleDiaTabLinks;
 DPPatch DPHideToolbar, DPRevealToolbarOnHover, DPShowLoadingProgress;
 DPPatch *const *DPPatches;
 NSUInteger DPPatchCount;
-BOOL DPPeekGiving;
 BOOL DPSamplesProgressColors;
-BOOL DPPeekFindingLink;
 
 DPPatch *DPRequired(DPPatch *patch) { return nil; }
 BOOL DPIsLocalPatch(DPPatch *patch) { return NO; }
@@ -37,25 +35,6 @@ BOOL DPEventIsKey(NSEvent *event, NSString *key) { return [event.charactersIgnor
 NSMenuItem *DPMenuItem(NSString *title, void (^action)(void)) { return [[NSMenuItem alloc] initWithTitle:title ?: @"" action:nil keyEquivalent:@""]; }
 NSString *DPDomainKey(NSString *url) { return nil; }
 NSString *DPRegistrableDomain(NSString *host) { return host; }
-BOOL DPPeekShows(id page) { return NO; }
-BOOL DPPeekCanOpen(id source) { return NO; }
-void DPPeekLoad(id page, NSURL *url) {}
-NSURL *DPPeekSearchURL(id page, NSString *text) { return nil; }
-void DPPeekOpen(NSWindow *window, NSString *originTabID, NSURL *url, NSPoint origin, id delegate, id source) {}
-void DPPeekWarm(NSWindow *window, id source, NSURL *url) {}
-void DPPeekCool(void) {}
-void DPPeekCloseAll(void) {}
-NSArray<DPPeekCard *> *DPPeekAllCards(NSWindow *window) { return @[]; }
-BOOL DPPeekHasCards(void) { return NO; }
-BOOL DPPeekOpenInDia(id delegate, id source, NSURL *url) { return NO; }
-BOOL DPPeekKnowsHost(void) { return NO; }
-void DPPeekInstallPages(void) {}
-void DPPeekInstallSelection(void) {}
-void DPPeekInstallZoom(void) {}
-void DPPeekInstallCursor(void) {}
-void DPPeekInstallChat(void) {}
-NSString *DPPeekZoomProblem(void) { return nil; }
-NSArray<NSView *> *DPPeekSettingsRows(void) { return @[]; }
 BOOL DPKeptInPlace(NSView *pane) { return NO; }
 void DPRemoveProgressLine(NSView *view) {}
 void DPShowProgressLine(NSView *view, CGFloat fraction) {}
@@ -65,20 +44,25 @@ NSURL *DPAddressURL(NSString *typed) { return [NSURL URLWithString:typed]; }
 NSButton *DPMakeBarButton(NSString *symbol, NSString *label, NSString *key, void (^action)(void)) { return [NSButton new]; }
 NSView *DPMakeDivider(void) { return [NSView new]; }
 void DPMatchPage(NSView *row, id page) {}
-NSView *DPPeekGlowFor(id page) { return [NSView new]; }
 
-static NSPasteboard *gCopyBoard;
-NSPasteboard *DPPeekPasteboard(void) { return gCopyBoard ?: [NSPasteboard pasteboardWithUniqueName]; }
 NSTimeInterval DPPeekLookAheadDelay(void) { return 0.01; }
+id DPBrowserOfWindow(NSWindow *window) { return nil; }
+NSTextField *DPLabel(NSString *text, CGFloat size, NSFontWeight weight, NSColor *color) { return [NSTextField labelWithString:text ?: @""]; }
+NSStackView *DPColumn(NSArray<NSView *> *views, CGFloat spacing) { return [NSStackView stackViewWithViews:views]; }
 
 @implementation DPFillView
 @end
 
-@implementation DPPeekCard
-- (NSRect)cardFrame { return NSZeroRect; }
-- (void)close:(DPPeekExit)exit {}
-- (void)handOverTo:(NSView *)destination attach:(void (^)(void))attach {}
+@interface DPFakeChatSession : NSObject <DPPeekChatSession>
+@property (nonatomic, strong) id page, chatBridge;
+@property (nonatomic, weak) id source;
+@property (nonatomic) NSWindow *window;
+@property (nonatomic) BOOL closing, isHiddenOrHasHiddenAncestor;
 @end
+@implementation DPFakeChatSession
+@end
+
+static BOOL DPFakeChatOn(void) { return YES; }
 
 #import "Patches/ExtensionsShortcut/ExtensionsShortcut.m"
 #import "Patches/HideHistorySuggestions/HideHistorySuggestions.m"
@@ -137,7 +121,7 @@ NSTimeInterval DPPeekLookAheadDelay(void) { return 0.01; }
 @end
 
 @interface DPPeekChatBridge : NSObject
-- (instancetype)initWithPeek:(DPPeekCard *)peek;
+- (instancetype)initWithPeek:(id<DPPeekChatSession>)peek;
 - (void)detach;
 - (void)handleKey:(NSString *)keyPath;
 @end
@@ -217,85 +201,19 @@ int main(void) {
         CHECK(!openedResult, "DPOpenInProfile returns NO synchronously when window lacks windowId");
         NSApp.delegate = nil;
 
-        DPStage("5. Peek Address / CopyURL / Toolbar / ToolbarRules KVC + dealloc lifecycle");
-        NSObject *opaquePage = [NSObject new];
-        NSView *addr = DPPeekAddressFor(opaquePage);
-        DPPeekRefreshAddress(addr);
-        DPPeekNavigate(opaquePage, DPPeekBack);
-        DPPeekNavigate(opaquePage, DPPeekForward);
-        DPPeekNavigate(opaquePage, DPPeekReload);
-        CHECK(addr != nil, "Peek Address & Navigate survive page lacking KVC keys/selectors");
-
-        NSInteger generalChanges = NSPasteboard.generalPasteboard.changeCount;
-        gCopyBoard = [NSPasteboard pasteboardWithUniqueName];
-        NSMenu *copyMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
-        NSMenuItem *copyURL = [[NSMenuItem alloc] initWithTitle:@"Copy URL" action:nil keyEquivalent:@"c"];
-        copyURL.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
-        NSMenuItem *copyMarkdown = [[NSMenuItem alloc] initWithTitle:@"Copy URL as Markdown" action:nil keyEquivalent:@"c"];
-        copyMarkdown.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption;
-        [copyMenu addItem:copyURL];
-        [copyMenu addItem:copyMarkdown];
-        NSMenuItem *copyRoot = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
-        copyRoot.submenu = copyMenu;
-        NSMenu *copyMain = [NSMenu new];
-        [copyMain addItem:copyRoot];
-        NSMenu *savedMain = NSApp.mainMenu;
-        NSApp.mainMenu = copyMain;
-        DPKVOObservedPage *copyPage = [DPKVOObservedPage new];
-        copyPage.url = [NSURL URLWithString:@"https://copy.example/path"];
-        copyPage.title = @"Copy Example";
-        DPPeekCard *copyCard = [[DPPeekCard alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
-        copyCard.page = (id<DPPeekPage>)copyPage;
-        NSEventModifierFlags copyMods = NSEventModifierFlagCommand | NSEventModifierFlagShift;
-        NSEvent *copyEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:copyMods timestamp:0 windowNumber:0
-                                               context:nil characters:@"c" charactersIgnoringModifiers:@"c" isARepeat:NO keyCode:8];
-        CHECK(DPPeekCopyURL(copyCard, copyEvent) && [[gCopyBoard stringForType:NSPasteboardTypeString] isEqualToString:@"https://copy.example/path"],
-              "Copy URL writes the page URL to the pasteboard DPPeekPasteboard hands back");
-        NSEvent *markdownEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:copyMods | NSEventModifierFlagOption
-                                                 timestamp:0 windowNumber:0 context:nil characters:@"c" charactersIgnoringModifiers:@"c"
-                                                 isARepeat:NO keyCode:8];
-        CHECK(DPPeekCopyURL(copyCard, markdownEvent) && [[gCopyBoard stringForType:NSPasteboardTypeString] isEqualToString:@"[Copy Example](https://copy.example/path)"],
-              "Copy URL as Markdown writes the title link to the scratch pasteboard");
-        CHECK(NSPasteboard.generalPasteboard.changeCount == generalChanges, "Peek's Copy URL tests never touch the operator's general pasteboard");
-        [gCopyBoard releaseGlobally];
-        gCopyBoard = nil;
-        NSApp.mainMenu = savedMain;
+        DPStage("5. Peek delay accessor");
         CHECK(fabs(DPPeekLookAheadDelay() - 0.01) < 1e-6, "Peek delay accessor honors test override");
-        CHECK(DPPeekPinnedLinks.verify && DPPeekPinnedLinks.verify(&DPPeekPinnedLinks) != nil,
-              "DPPeekPinnedLinks.verify catches a missing navigation-policy hook");
-
-        __weak NSView *weakZone = nil;
-        @autoreleasepool {
-            DPFakeVisibleWindow *peekWin = [[DPFakeVisibleWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 600, 400)
-                                                                                  styleMask:NSWindowStyleMaskTitled
-                                                                                    backing:NSBackingStoreBuffered defer:NO];
-            DPPeekCard *card = [[DPPeekCard alloc] initWithFrame:peekWin.contentView.bounds];
-            card.clip = [[NSView alloc] initWithFrame:card.bounds];
-            card.page = (id<DPPeekPage>)opaquePage;
-            [card addSubview:card.clip];
-            DPPeekAddToolbar(card);
-            weakZone = card.toolbarZone;
-            [peekWin.contentView addSubview:card];
-            DPShowLoadingProgress.on = YES;
-            DPHideToolbar.on = YES;
-            DPHideToolbar.progress = 1;
-            [NSNotificationCenter.defaultCenter postNotificationName:DPPatchesDidChangeNotification object:nil];
-            [card removeFromSuperview];
-            peekWin.contentView = [NSView new];
-        }
-        CHECK(weakZone == nil, "DPPeekBarZone deallocates cleanly with no timer/notification retain cycle");
-        [NSNotificationCenter.defaultCenter postNotificationName:DPPatchesDidChangeNotification object:nil];
 
         DPStage("6. Peek ChatContext KVO off-main-thread detach race & idempotency");
-        DPPeek.on = YES;
+        DPPeekRegisterChatProvider(DPFakeChatOn, NULL, NULL);
         DPKVOObservedPage *kvoPage = [DPKVOObservedPage new];
         DPKVOObservedPage *kvoSource = [DPKVOObservedPage new];
         __weak DPPeekChatBridge *weakBridge = nil;
         @autoreleasepool {
-            DPPeekCard *card = [[DPPeekCard alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
-            card.page = (id<DPPeekPage>)kvoPage;
-            card.source = kvoSource;
-            DPPeekChatBridge *bridge = [[DPPeekChatBridge alloc] initWithPeek:card];
+            DPFakeChatSession *session = [DPFakeChatSession new];
+            session.page = kvoPage;
+            session.source = kvoSource;
+            DPPeekChatBridge *bridge = [[DPPeekChatBridge alloc] initWithPeek:session];
             weakBridge = bridge;
             dispatch_semaphore_t fired = dispatch_semaphore_create(0);
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -309,6 +227,7 @@ int main(void) {
         }
         DPDrainMainQueue(0.05);
         CHECK(weakBridge == nil, "DPPeekChatBridge deallocates cleanly after off-main-thread KVO + detach race");
+        DPPeekRegisterChatProvider(NULL, NULL, NULL);
 
         DPStage("7. DPStayingAction NSProxy safety");
         DPStayingAction *staying = [DPStayingAction alloc];

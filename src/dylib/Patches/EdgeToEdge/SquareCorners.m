@@ -1,6 +1,6 @@
 #import "EdgeToEdge.h"
 
-static char DPPathKey, DPShadowPathKey, DPPastPathsKey, DPCornersTouchedKey, DPCornerCurveKey, DPControlCornerKey;
+static char DPPathKey, DPShadowPathKey, DPPastPathsKey, DPCornersTouchedKey, DPCornerCurveKey, DPControlCornerKey, DPPaneCornersKey;
 static NSMapTable<CALayer *, NSView *> *DPPathOwners;
 
 typedef struct CACornerRadii { CGSize topLeft, topRight, bottomRight, bottomLeft; } CACornerRadii;
@@ -184,6 +184,44 @@ static void DPRestoreCornerCurve(CALayer *layer) {
     if (layer.cornerCurve != saved) layer.cornerCurve = saved;
 }
 
+// Dia 1.61 rounds each tab pane again inside the page, which would show through a square page corner.
+static void DPEachPaneClip(NSView *view, Class pane, void (^block)(NSView *, CALayer *)) {
+    for (NSView *sub in view.subviews) {
+        if (![sub isKindOfClass:pane]) {
+            DPEachPaneClip(sub, pane, block);
+            continue;
+        }
+        for (NSView *clip in sub.subviews)
+            if (clip.layer.masksToBounds && clip.layer.cornerRadius > 0) {
+                block(sub, clip.layer);
+                break;
+            }
+    }
+}
+
+static void DPRestorePaneCorners(CALayer *clip) {
+    NSNumber *dia = DPGet(clip, &DPPaneCornersKey);
+    if (!dia) return;
+    DPSet(clip, &DPPaneCornersKey, nil);
+    DPClearCornerRadii(clip);
+    if (clip.mask) clip.mask = nil;
+    if (clip.maskedCorners != dia.unsignedIntegerValue) clip.maskedCorners = dia.unsignedIntegerValue;
+}
+
+static void DPSquarePaneCorners(NSView *container, CGFloat left, CGFloat right, BOOL restore) {
+    Class pane = objc_getClass(DPDiaPaneFrame);
+    NSView *content = DPRoundedContent(container);
+    if (!pane || !content) return;
+    CGFloat width = NSWidth(container.bounds);
+    DPEachPaneClip(content, pane, ^(NSView *frame, CALayer *clip) {
+        NSRect rect = [frame convertRect:frame.bounds toView:container];
+        CGFloat l = !restore && NSMinX(rect) <= 0.5 ? left : 0, r = !restore && NSMaxX(rect) >= width - 0.5 ? right : 0;
+        if (l == 0 && r == 0) return DPRestorePaneCorners(clip);
+        if (!DPGet(clip, &DPPaneCornersKey)) DPSet(clip, &DPPaneCornersKey, @(clip.maskedCorners));
+        DPMaskCorners(container, clip, l, r);
+    });
+}
+
 static void DPRestoreSquareCorners(NSView *container, CALayer *layer) {
     DPSet(container, &DPCornersTouchedKey, nil);
     DPWithoutAnimation(^{
@@ -193,6 +231,7 @@ static void DPRestoreSquareCorners(NSView *container, CALayer *layer) {
         DPClearCornerRadii(layer);
         if (layer.mask) layer.mask = nil;
         if (layer.maskedCorners != (DPLeftCorners | DPRightCorners)) layer.maskedCorners = DPLeftCorners | DPRightCorners;
+        DPSquarePaneCorners(container, 0, 0, YES);
         for (NSView *sub in container.subviews)
             for (CALayer *sublayer in sub.layer.sublayers) {
                 DPRestorePath(DPShapeOf(sublayer), &DPPathKey, @"path");
@@ -254,6 +293,7 @@ void DPApplySquareCorners(NSView *container) {
         DPUseContinuousCurve(layer);
         DPUseContinuousCurve(DPChatCard(container).layer);
         DPMaskCorners(container, layer, left, right);
+        DPSquarePaneCorners(container, left, right, NO);
         DPReshapePaths(container, base, grow, left, right);
     });
     DPRoundCornerControls(container);

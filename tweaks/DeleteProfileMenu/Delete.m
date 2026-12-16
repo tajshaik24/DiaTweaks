@@ -1,4 +1,4 @@
-#import "Patches/DeleteProfileMenu/DeleteProfileMenu.h"
+#import "DeleteProfileMenu.h"
 
 static NSString *const DPDeleteTitle = @"Delete Profile…";
 

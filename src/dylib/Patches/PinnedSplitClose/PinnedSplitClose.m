@@ -277,7 +277,7 @@ DP_PATCH(DPPinnedSplitClose) {
     .group = @"pinnedTabs",
     .title = @"Unload Pinned Splits",
     .detail = @"Press ⌘W on a pinned or favorite Split View to unload it in place, keeping both panes, as right-clicking it and choosing Close does. Pinned splits also get a split icon so you can tell them apart.",
-    .symbol = @"rectangle.split.2x1",
+    .symbol = @"rectangle.split.2x1.fill",
     .tint = @"systemTealColor",
     .classes = DPClasses(DPDiaWindowController, DPDiaTabView, DPDiaTabContentView, DPDiaPinnedTab),
     .install = DPInstallPinnedSplitClose,

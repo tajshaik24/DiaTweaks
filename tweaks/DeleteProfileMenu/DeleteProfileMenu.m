@@ -1,4 +1,4 @@
-#import "Patches/DeleteProfileMenu/DeleteProfileMenu.h"
+#import "DeleteProfileMenu.h"
 #import "Patches/CommandBar/Tabs.h"
 
 static NSString *const DPEditProfile = @"Edit Profile…", *const DPDeleteTitle = @"Delete Profile…";
@@ -108,7 +108,7 @@ DP_PATCH(DPDeleteProfileMenu) {
     .order = 85,
     .title = @"Delete Profile from Sidebar",
     .detail = @"Add Delete Profile… to Edit Profile when you right-click the sidebar or tab bar. Dia still asks you to type the profile’s name first.",
-    .symbol = @"trash",
+    .symbol = @"trash.fill",
     .tint = @"systemRedColor",
     .section = @"Profiles",
     .classes = DPClasses(DPDiaSidebarRoot, DPDiaSidebarContainerRoot, DPDiaTabStripTabs, DPDiaSettingsWindow, DPDiaProfilesTable, DPDiaDialogPanelWC),

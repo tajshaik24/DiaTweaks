@@ -3,7 +3,10 @@
 #import "StdPatch/Hide.h"
 
 extern DPPatch DPHideSidebarButton;
-CGFloat DPToolbarGap(CGFloat leading, CGFloat lightsEnd, CGFloat spacing);
+DPPatch DPWindowControlsInSidebar = { .on = NO };
+DPPatch DPHideTrafficLights = { .on = NO };
+DPPatch DPEdgeToEdge = { .on = NO }, DPWindowCorners = { .on = NO };
+BOOL DPTabsAtTop(NSWindow *window) { return NO; }
 
 BOOL DPTesting = YES;
 static int gApplyHidesCalls;
@@ -51,15 +54,11 @@ static NSArray<NSWindow *> *DPApp_windows(NSApplication *self, SEL _cmd) { retur
 static int failures;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); failures++; } } while (0)
 
-static void Spin(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]]; }
-
-static void Set(BOOL on, NSView *header, NSView *toolbar) {
+static void Set(BOOL on, NSView *header) {
     DPHideSidebarButton.on = on;
     DPHideSidebarButton.apply(&DPHideSidebarButton);
     [header layout];
     [header layoutSubtreeIfNeeded];  // Where a stack detaches or takes back a view, as Dia's layout pass does.
-    Spin();
-    [toolbar layout];
 }
 
 int main(void) {
@@ -68,14 +67,11 @@ int main(void) {
         DPHookClass(NSApplication.class, @selector(windows), (IMP)DPApp_windows);
         DPHideSidebarButton.install();
 
-        CHECK(DPToolbarGap(127, 74, 10) == 43, "the toolbar moves from Dia's start to where the toggle sat");
-        CHECK(DPToolbarGap(80, 74, 10) == 0, "a toolbar already past the window buttons doesn't move");
-
         NSWindow *window = [[DPVisibleWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1000, 600) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         gWindows = @[ window ];
         NSView *content = window.contentView;
 
-        // The corner header over the toolbar's leading edge: window buttons, the sidebar toggle, then another button.
+        // The corner header: window buttons, the sidebar toggle, then another button.
         _TtC10TabSidebar17SidebarHeaderView *header = [[_TtC10TabSidebar17SidebarHeaderView alloc] initWithFrame:NSMakeRect(0, 550, 128, 50)];
         NSStackView *stack = [[NSStackView alloc] initWithFrame:NSMakeRect(14, 8, 104, 34)];
         stack.spacing = 2;
@@ -88,43 +84,13 @@ int main(void) {
         [stack addArrangedSubview:profile];
         [stack setCustomSpacing:10 afterView:lights];
         [header addSubview:stack];
-
-        _TtC13NavigationBar17NavigationBarView *toolbar = [[_TtC13NavigationBar17NavigationBarView alloc] initWithFrame:NSMakeRect(0, 558, 1000, 42)];
-        toolbar.row = [[NSView alloc] initWithFrame:toolbar.bounds];
-        toolbar.back = [[NSView alloc] initWithFrame:NSZeroRect];
-        toolbar.reload = [[NSView alloc] initWithFrame:NSZeroRect];
-        toolbar.field = [[_TtC13NavigationBar16AssistantBarView alloc] initWithFrame:NSZeroRect];
-        toolbar.trailing = [[NSView alloc] initWithFrame:NSZeroRect];
-        for (NSView *item in @[ toolbar.back, toolbar.reload, toolbar.field, toolbar.trailing ]) [toolbar.row addSubview:item];
-        [toolbar addSubview:toolbar.row];
-        toolbar.diaLeading = 127;
-        [content addSubview:toolbar];
         [content addSubview:header];
-        [toolbar layout];
         [stack layoutSubtreeIfNeeded];
-        CGFloat fieldEnd = NSMaxX(toolbar.field.frame), trailingX = NSMinX(toolbar.trailing.frame);
 
-        Set(YES, header, toolbar);
-        CGFloat lightsEnd = NSMaxX([lights convertRect:lights.bounds toView:toolbar]);  // Where they sit once the toggle's gone.
+        Set(YES, header);
         CHECK(gApplyHidesCalls == 1, "turning it on still applies the hide");
         CHECK([stack.detachedViews containsObject:toggle] && [stack visibilityPriorityForView:toggle] == NSStackViewVisibilityPriorityNotVisible,
               "the header's stack drops the hidden toggle, so its buttons close up");
-        CHECK(fabs(NSMinX(toolbar.back.frame) - (lightsEnd + 10)) < 0.5,
-              ([NSString stringWithFormat:@"the back button moves into the toggle's place (x %.1f)", NSMinX(toolbar.back.frame)].UTF8String));
-        CHECK(fabs(NSMinX(toolbar.reload.frame) - (NSMinX(toolbar.back.frame) + 35)) < 0.5, "the other leading buttons move with it");
-        CHECK(fabs(NSMaxX(toolbar.field.frame) - fieldEnd) < 0.5, "the address field keeps its trailing edge");
-        CHECK(NSMinX(toolbar.trailing.frame) == trailingX, "the trailing buttons stay put");
-
-        [toolbar layout];
-        CHECK(fabs(NSMinX(toolbar.back.frame) - (lightsEnd + 10)) < 0.5, "another toolbar layout keeps it there");
-        toolbar.field.frame = NSMakeRect(197, 6, NSWidth(toolbar.bounds) - 40 - 197, 30);
-        CHECK(fabs(NSMinX(toolbar.field.frame) - (NSMinX(toolbar.back.frame) + 70)) < 0.5 && fabs(NSMaxX(toolbar.field.frame) - fieldEnd) < 0.5,
-              "Dia setting the address field's frame on its own still gets the move");
-
-        CGFloat shiftedX = NSMinX(toolbar.back.frame);
-        for (int i = 0; i < 40; i++) [toolbar layout];
-        CHECK(NSMinX(toolbar.back.frame) == shiftedX, "a storm of layouts in one turn leaves the toolbar where it was, not back and forth");
-        Spin();
 
         // Dia rebuilds the header's stack with a new toggle: the new one is dropped too.
         NSStackView *rebuilt = [[NSStackView alloc] initWithFrame:stack.frame];
@@ -147,23 +113,25 @@ int main(void) {
         header.needsLayout = YES;
         [header layout];
         [header layoutSubtreeIfNeeded];
-        Spin();
-        [toolbar layout];
 
-        Set(NO, header, toolbar);
-        CHECK(![stack.detachedViews containsObject:toggle], "turning it off puts the toggle back in the stack");
-        CHECK(NSMinX(toolbar.back.frame) == 127 && NSMinX(toolbar.field.frame) == 197 && NSMaxX(toolbar.field.frame) == fieldEnd,
-              "and the toolbar back where Dia put it");
-        toolbar.field.frame = NSMakeRect(197, 6, NSWidth(toolbar.bounds) - 40 - 197, 30);
-        CHECK(NSMinX(toolbar.field.frame) == 197, "Dia's own address field frame is left alone while it's off");
+        Set(NO, header);
+        CHECK(![stack.detachedViews containsObject:toggle] && [stack visibilityPriorityForView:toggle] == NSStackViewVisibilityPriorityMustHold,
+              "turning it off puts the toggle back in the stack");
 
-        // With the sidebar docked, the toolbar starts after the sidebar and the window buttons aren't beside it.
-        Set(YES, header, toolbar);
-        toolbar.frame = NSMakeRect(190, 558, 810, 42);
-        toolbar.row.frame = toolbar.bounds;
-        [toolbar layout];
-        CHECK(NSMinX(toolbar.back.frame) == 127, "a toolbar with no window buttons over its leading edge doesn't move");
-        Set(NO, header, toolbar);
+        // At launch Dia can lay the header out before the toggle gets its label; the retry lays it out again and drops it.
+        _TtC10TabSidebar17SidebarHeaderView *lateHeader = [[_TtC10TabSidebar17SidebarHeaderView alloc] initWithFrame:NSMakeRect(0, 500, 128, 50)];
+        NSStackView *lateStack = [[NSStackView alloc] initWithFrame:NSMakeRect(14, 8, 104, 34)];
+        NSButton *lateToggle = [NSButton buttonWithTitle:@"" target:nil action:nil];
+        [lateStack addArrangedSubview:lateToggle];
+        [lateHeader addSubview:lateStack];
+        [content addSubview:lateHeader];
+        Set(YES, lateHeader);
+        CHECK(![lateStack.detachedViews containsObject:lateToggle], "before the toggle gets its label, it stays in the stack");
+        lateToggle.accessibilityLabel = @"Toggle sidebar";
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.35]];
+        [lateHeader layoutSubtreeIfNeeded];
+        CHECK([lateStack.detachedViews containsObject:lateToggle], "the retry drops the toggle once labeled");
+        Set(NO, lateHeader);
 
         if (failures) return 1;
         puts("hide-sidebar-button: all checks passed");

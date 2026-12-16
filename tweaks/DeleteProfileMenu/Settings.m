@@ -1,4 +1,4 @@
-#import "Patches/DeleteProfileMenu/DeleteProfileMenu.h"
+#import "DeleteProfileMenu.h"
 
 // What hiding Settings changed, so it can be put back. Dia reuses the window, so none of it may stay.
 static char DPHiddenKey;
