@@ -97,7 +97,8 @@ static NSString *DPVerifyPinnedTabMinusButton(DPPatch *patch) {
         if (attributes && !DPAttributesKnowOpenState(attributes))
             return @"can't tell which tabs have a page open";
         BOOL minus = button.image == DPMinus;
-        if (DPMinusOn() && DPMinusController(content) && !minus) return @"open pinned tab has no minus button";
+        // Dia 1.62 leaves a newly pinned tab's hidden button without an icon until it first needs one.
+        if (DPMinusOn() && button.image && DPMinusController(content) && !minus) return @"open pinned tab has no minus button";
         if (!DPMinusOn() && minus) return @"tab keeps the minus button";
     }
     return nil;
