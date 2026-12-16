@@ -105,22 +105,54 @@ static void DPLog(NSString *line) {
     [DPSwitchLog addObject:line];
 }
 
+// Hands a link to Dia's own app delegate, as macOS does for a link it opens in Dia. Asking macOS to open it in this app
+// fails with an alert on screen, because scripts/test-dia takes out the copy's claim to open links.
+static BOOL DPOpenLink(NSString *link) {
+    id<NSApplicationDelegate> delegate = NSApp.delegate;
+    if (![delegate respondsToSelector:@selector(application:openURLs:)]) return NO;
+    [delegate application:NSApp openURLs:@[ [NSURL URLWithString:link] ]];
+    return YES;
+}
+
+static BOOL DPPageShows(void) { return DPFindViews(DPDiaRenderWidget).count > 0; }
+
+// Polls until the condition holds or the time is up, then goes on either way.
+static void DPWaitUntil(BOOL (^holds)(void), NSTimeInterval limit, void (^then)(void)) {
+    if (limit <= 0 || holds()) return then();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ DPWaitUntil(holds, limit - 0.25, then); });
+}
+
+// Keeps the real pointer out of the test: over the window's left edge it opens auto-hidden tabs, and a click would land.
+static void DPIgnorePointer(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSPoint away = NSMakePoint(-10000, -10000);
+        Method screen = class_getClassMethod(NSEvent.class, @selector(mouseLocation));
+        Method inWindow = class_getInstanceMethod(NSWindow.class, @selector(mouseLocationOutsideOfEventStream));
+        method_setImplementation(screen, imp_implementationWithBlock(^NSPoint(id cls) { return away; }));
+        method_setImplementation(inWindow, imp_implementationWithBlock(^NSPoint(id window) { return away; }));
+        void (^ignore)(NSWindow *) = ^(NSWindow *window) { if (!window.ignoresMouseEvents) window.ignoresMouseEvents = YES; };
+        for (NSWindow *window in NSApp.windows) ignore(window);
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
+                                                    usingBlock:^(NSNotification *note) { ignore(note.object); }];
+    });
+}
+
 // Readies the window a run tests in, so it needn't come from saved state: a web page in front, for the checks that
 // need a real tab, and Auto-Hide Tabs set the way this run wants it.
 void DPPrepareWindow(void (^done)(void)) {
-    if (!DPFindViews(DPDiaRenderWidget).count) {
-        NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
-        configuration.activates = NO;
-        [NSWorkspace.sharedWorkspace openURLs:@[[NSURL URLWithString:@"https://example.com"]] withApplicationAtURL:NSBundle.mainBundle.bundleURL
-                                configuration:configuration completionHandler:nil];
-    }
+    DPIgnorePointer();
+    if (!DPPageShows() && !DPOpenLink(@"https://example.com")) DPLog(@"Dia's app delegate takes no links, so the test has no web page");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (DPTabsHidden() == DPAutoHideRun()) return done();
-        NSString *problem = DPSendMenuItem(@"Auto-Hide Tabs");
-        if (problem) DPLog([NSString stringWithFormat:@"Auto-Hide Tabs: %@", problem]);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (DPTabsHidden() != DPAutoHideRun()) DPLog(@"Auto-Hide Tabs didn't change when the test set it");
-            done();
+        DPWaitUntil(^{ return DPPageShows(); }, 10, ^{
+            if (!DPPageShows()) DPLog(@"no web page opened for the test");
+            if (DPTabsHidden() == DPAutoHideRun()) return done();
+            NSString *problem = DPSendMenuItem(@"Auto-Hide Tabs");
+            if (problem) DPLog([NSString stringWithFormat:@"Auto-Hide Tabs: %@", problem]);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                if (DPTabsHidden() != DPAutoHideRun()) DPLog(@"Auto-Hide Tabs didn't change when the test set it");
+                done();
+            });
         });
     });
 }

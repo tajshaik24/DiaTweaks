@@ -63,6 +63,9 @@ for key in report["unavailable"]:
 if report["safeMode"]:
     print("FAIL Dia is in safe mode, so no patches loaded")
     problems += 1
+for problem in report.get("switches", []):
+    print(f"FAIL setting up the test window: {problem}")
+    problems += 1
 for scenario in report["scenarios"]:
     print(("FAIL " if scenario["failures"] else "ok   ") + scenario["name"])
     for key, problem in sorted(scenario["failures"].items()):
