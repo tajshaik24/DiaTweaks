@@ -9,6 +9,7 @@
 #define DPDiaLoadingIndicator   "_TtC13NavigationBar20LoadingIndicatorView"
 #define DPDiaReloadIcon         "_TtC13NavigationBar14ReloadIconView"
 #define DPDiaHoverTracker       "_TtC5ARCUI16ViewHoverTracker"
+#define DPDiaHoverableButton    "_TtC5ARCUI15HoverableButton"
 #define DPDiaSidebarHeader      "_TtC10TabSidebar17SidebarHeaderView"
 #define DPDiaSidebarCorner      "_TtC10TabSidebar17SidebarCornerView"
 #define DPDiaTrafficLights      "_TtC5ARCUI21WindowStandardButtons"
