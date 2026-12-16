@@ -50,7 +50,9 @@ from the original, and the fork adds these on top:
   [Let Command-Line Tools Control Dia](https://github.com/tajshaik24/DiaTweaks/wiki/Let-Command-Line-Tools-Control-Dia).
 - **Fixes** — Google Meet calls no longer reload when ⌘T opens the command bar, Dia no longer stacks two command
   bars in a window or crashes on a stale one, it no longer aborts building its menus, Hide New Tab Logo works on
-  Dia 1.58, and updates set to install on quit really do.
+  Dia 1.58, and updates set to install on quit really do. The tweaks Dia 1.62 broke work again: Edge-to-Edge Web Pages,
+  Minus Button on Open Pinned Tabs, Show Repo on Pull Requests, Exclude Sites from AI History Search and Unload
+  Pinned Splits.
 - **Its own releases** — DiaTweaks updates itself from [this fork's releases](https://github.com/tajshaik24/DiaTweaks/releases),
   named after the original's with one more number: `v1.2.0.2` is the fork's second release on the original's 1.2.0.
   When the original changes or a new uBlock Origin ships, the daily job builds, tests and publishes one.
