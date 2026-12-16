@@ -358,6 +358,20 @@ static void DrainMain(void) {
 - (id)safeSwiftValueForKey:(NSString *)key { return [self respondsToSelector:NSSelectorFromString(key)] ? [self valueForKey:key] : nil; }
 @end
 
+// Dia 1.62 wraps the tab's controllers, one per pane, in a controller of its own.
+@interface DPFakePR162Delegate : NSObject {
+@public
+    NSDictionary *paneControllers;
+}
+@property (copy) NSString *tabID;
+@end
+@implementation DPFakePR162Delegate
+- (id)safeSwiftValueForKey:(NSString *)key {
+    if ([key isEqualToString:@"paneControllers"]) return paneControllers;
+    return [self respondsToSelector:NSSelectorFromString(key)] ? [self valueForKey:key] : nil;
+}
+@end
+
 @interface DPFakeBrokenPRDelegate : NSObject
 @property (copy) NSString *tabID;
 @end
@@ -877,6 +891,27 @@ static void TestPullRequestRepoAndCompactTabRows(void) {
           @"PullRequestRepo: reads Dia 1.60 liveItemController.liveItem with status: .merged");
     Check(DPPullRequestRepo.verify(&DPPullRequestRepo) == nil,
           @"PullRequestRepo: verify passes when liveItemController.liveItem is present");
+
+    DPFakePR162Delegate *del162 = [DPFakePR162Delegate new];
+    del162.tabID = uuidA;
+    del162->paneControllers = @{ @"pane": del160 };
+    vm160.delegate = del162;
+    lic160.liveItem = @".pullRequest(url: https://github.com/org/diatweaks/pull/101, author: \"carol\", status: .open)";
+    subLabel160.stringValue = @"carol • Approved";
+    Check([subLabel160.stringValue isEqualToString:@"diatweaks #101 · Open • Approved"],
+          @"PullRequestRepo: reads the live item through Dia 1.62's pane controllers");
+    Check(DPPullRequestRepo.verify(&DPPullRequestRepo) == nil, @"PullRequestRepo: verify passes on Dia 1.62");
+
+    del162->paneControllers = @{ @"left": del160, @"right": del160 };
+    Check(DPPullRequestOf(subLabel160) == nil, @"PullRequestRepo: a Dia 1.62 split shows no single pull request");
+    Check(DPPullRequestRepo.verify(&DPPullRequestRepo) == nil, @"PullRequestRepo: verify passes for a Dia 1.62 split");
+
+    del162->paneControllers = @{ @"pane": [DPFakeBrokenPRDelegate new] };
+    Check([DPPullRequestRepo.verify(&DPPullRequestRepo) isEqualToString:@"tabs have no live-item state"],
+          @"PullRequestRepo: verify fails when a Dia 1.62 pane lacks live-item state");
+    del162->paneControllers = nil;
+    Check([DPPullRequestRepo.verify(&DPPullRequestRepo) isEqualToString:@"tabs have no live-item state"],
+          @"PullRequestRepo: verify fails when Dia 1.62's panes can't be read");
 
     vm160.delegate = [DPFakeBrokenPRDelegate new];
     Check([DPPullRequestRepo.verify(&DPPullRequestRepo) isEqualToString:@"tabs have no live-item state"],
