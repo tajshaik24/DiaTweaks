@@ -1501,6 +1501,7 @@ static BOOL runCommand(NSString *command, NSSet<NSString *> *flags) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (DPIsPasswordsHandoff(argc, argv)) return DPRunPasswordsHandoff();
+        if (DPIsPasswordsWatch(argc, argv)) return DPRunPasswordsWatch(argv);
         signal(SIGPIPE, SIG_IGN);
         gHome = (env("DIAPATCH_HOME") ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/DiaPatches"]).stringByStandardizingPath;
         gCache = (env("DIAPATCH_CACHE") ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/DiaPatches"]).stringByStandardizingPath;
