@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 # The two builds share no inputs, so they run side by side; both exit statuses still decide the result.
 make -s -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)" &
 tweaks=$!
-scripts/cargo build --release --quiet --manifest-path cli/Cargo.toml &
+# Rust records the paths of the crates it builds, which would put this Mac's user name in the zip.
+RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~" scripts/cargo build --release --quiet --manifest-path cli/Cargo.toml &
 rustbuild=$!
 failed=
 wait "$tweaks" || failed=1
@@ -17,5 +18,5 @@ trap 'exit 130' INT TERM
 cp build/diapatch build/DiaPatches.dylib build/patches.json "${CARGO_TARGET_DIR:-cli/target}/release/diatweaks" "$stage/"
 cp -R assets/app-icons "$stage/"
 rm -f build/DiaTweaks.zip
-ditto -c -k "$stage" build/DiaTweaks.zip
+ditto -c -k --norsrc --noextattr --noacl "$stage" build/DiaTweaks.zip
 echo "build/DiaTweaks.zip $(shasum -a 256 build/DiaTweaks.zip | cut -d' ' -f1)"

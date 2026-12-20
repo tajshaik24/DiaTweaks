@@ -113,6 +113,27 @@ jobs:
           git reset -q --hard HEAD
           scripts/sync-upstream $DRY_RUN
 
+  # The sync job reports its own failures, but not when GitHub never found a Mac to start it on.
+  no-mac:
+    needs: sync
+    if: always() && (needs.sync.result == 'cancelled' || needs.sync.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          runner=$(gh api "repos/$GH_REPO/actions/runs/${{ github.run_id }}/jobs" --jq '.jobs[] | select(.name == "sync") | .runner_name // ""')
+          [ -z "$runner" ] || { echo "The sync job ran on $runner, so it has reported for itself."; exit 0; }
+          body="GitHub had no Mac free, so today's sync never started and nothing was released. It tries again tomorrow; to release sooner, rerun it or run scripts/sync-upstream --build-here on a Mac.
+
+          Run: $RUN_URL"
+          issue=$(gh issue list --state open --search 'in:title "Upstream sync needs a hand"' --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then gh issue comment "$issue" --body "$body"
+          else gh issue create --title "Upstream sync needs a hand" --body "$body"; fi
+
   # The fork's wiki is the original's plus the fork's own pages (see scripts/sync-wiki). It needs no Mac, so it runs
   # every day whether or not the code has anything new. A conflict the script can't settle fails this job, and
   # GitHub's email about the failed run is the signal; nothing is pushed.

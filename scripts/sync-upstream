@@ -4,6 +4,7 @@
 # A merge conflict or a failing check stops it before anything is pushed and opens an issue instead. With
 # SYNC_HANDOFF set, those two write what went wrong to that file and exit 3, so the workflow can let Claude fix
 # them and run this again; SYNC_CLAUDE_NOTE names a file with Claude's account, added to the issue if it still fails.
+# --build-here publishes the zip built on this Mac instead of waiting for GitHub's, for days when GitHub has no Mac free.
 # --dry-run merges, bumps and checks, but pushes and releases nothing. --check only says whether a run is due
 # (new upstream commits, a newer uBlock Origin, or unreleased changes), and runs anywhere, Linux included.
 set -eu
@@ -136,7 +137,16 @@ previous=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || echo "$base")
 python3 -I scripts/tidy-release-notes --range "$previous..$tag" --repo "$repo" --wiki "$wiki" --dia "${dia:-}" \
     --old-ublock "$(ublock_version "$previous")" --new-ublock "$(ublock_version "$tag")" < "$notes" > "$notes.tidy"
 mv "$notes.tidy" "$notes"
-# The zip people install is the one the Release workflow builds. The release waits as a draft, which nobody is offered,
+if [ "$dry_run" = --build-here ]; then
+    scripts/package || fail "Packaging $tag failed." "main is pushed; nothing was released."
+    # The tag appears only once the zip is up and the release is out, and Release then skips a tag that has both.
+    gh release create "$tag" build/DiaTweaks.zip -R "$repo" --target "$(git rev-parse HEAD)" --latest --title "$tag" --notes-file "$notes" ||
+        fail "GitHub refused to publish $tag." "main is pushed; check whether a draft release $tag was left behind."
+    echo "Published $tag with the zip built here"
+    resolved "Synced and published $tag"
+    exit 0
+fi
+# Otherwise the zip people install is the one the Release workflow builds. The release waits as a draft, which nobody is offered,
 # until that build is on it: publishing a zip built here first would have it replaced a few minutes later, and anyone
 # who updated in between would be offered the same version again.
 gh release create "$tag" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "$tag" --notes-file "$notes" ||

@@ -15,7 +15,30 @@ permissions:
   contents: write
 
 jobs:
+  # `scripts/sync-upstream --build-here` publishes a tag with its zip already on it. Replacing that zip would offer the
+  # same version again to everyone who has it, so a pushed tag like that isn't built.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            published=$(gh release view "$TAG" --json isDraft,assets --jq '(.isDraft | not) and any(.assets[]; .name == "DiaTweaks.zip")' 2>/dev/null || true)
+            [ "$published" != true ] || build=false
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
   release:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: macos-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
