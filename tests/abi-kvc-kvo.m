@@ -18,6 +18,7 @@ extern NSString *DPIDKey(id value);
 extern NSArray<NSString *> *DPSelectionIDKeys(id selection);
 extern void DPEachValue(id collection, void (^visit)(id));
 extern id DPMakePureSwiftSelection(NSString *primary, NSArray<NSString *> *all);
+extern id DPMakeThrowingObjCSelection(NSArray *all);
 extern id DPMakePureSwiftIDBox(NSString *raw);
 
 NSNotificationName const DPPatchesDidChangeNotification = @"DPPatchesDidChange";
@@ -71,6 +72,7 @@ static BOOL DPFakeChatOn(void) { return YES; }
 @property (nonatomic, copy) NSString *name;
 @end
 @implementation DPKVCObject
+- (id)safeSwiftValueForKey:(NSString *)key { return [self valueForKey:key]; }
 @end
 
 @interface DPFakeAutocompleteResult : NSObject
@@ -154,6 +156,9 @@ int main(void) {
         CHECK(DPSetValueForKey(kvc, @"name", @"Dia") && [DPValueForKey(kvc, @"name") isEqualToString:@"Dia"],
               "DPValueForKey/DPSetValueForKey read and write valid keys");
         CHECK(DPValueForKey(@[ kvc, plain ], @"name") == nil, "DPValueForKey catches partial-key NSArray KVC failure safely");
+        CHECK(DPSwiftValue(kvc, @"name") && [DPSwiftValue(kvc, @"name") isEqualToString:@"Dia"], "DPSwiftValue reads valid key via safeSwiftValueForKey:");
+        CHECK(DPSwiftValue(kvc, @"nonexistentKey") == nil, "DPSwiftValue returns nil when safeSwiftValueForKey: throws NSUndefinedKeyException");
+        CHECK(DPSwiftValue(nil, @"name") == nil && DPSwiftValue(kvc, nil) == nil, "DPSwiftValue handles nil object/key");
 
         DPStage("2. ExtensionsShortcut: missing context/extensions/KVC keys degrade cleanly");
         NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(-30000, -30000, 400, 300)
@@ -314,6 +319,12 @@ int main(void) {
         id pureBox = DPMakePureSwiftIDBox(u1);
         CHECK([[DPIDKey(pureBox) lowercaseString] isEqualToString:u1], "DPIDKey unwraps pure Swift rawValue box");
         CHECK(DPSelectionIDKeys(nil).count == 0 && DPIDKey(nil) == nil, "Swift reflection handles nil safely");
+        CHECK(DPSelectionIDKeys(kvc).count == 0, "DPSelectionIDKeys catches throwing safeSwiftValueForKey: via ObjC DPSwiftValue");
+
+        id throwingSel = DPMakeThrowingObjCSelection(@[ u1, u2 ]);
+        NSArray<NSString *> *throwingOut = DPSelectionIDKeys(throwingSel);
+        CHECK(throwingOut.count == 2 && [throwingOut[0] isEqualToString:u1] && [throwingOut[1] isEqualToString:u2],
+              "DPSelectionIDKeys falls back to Mirror when safeSwiftValueForKey: throws on non-@objc Swift properties");
 
         __block int visited = 0;
         DPEachValue(@{ @"a" : @1, @"b" : @2 }, ^(id value) { if (value) visited++; });

@@ -25,6 +25,7 @@
 #import "Patches/PeekAnimation/PeekAnimation.h"
 #import "Patches/PeekChat/PeekChat.h"
 #import "Patches/PeekPreload/PeekPreload.h"
+#import "Patches/PeekDragLinks/PeekDragLinks.h"
 #import "Patches/LittleDia/LittleDia.h"
 #import "Patches/UnloadTab/Pages.h"
 #import "Patches/UnloadTab/Recent.h"
@@ -130,6 +131,7 @@ void DPInstallGroupTabsShortcut(void) {}
 NSDictionary *DPDefaultGroupTabsShortcut(void) { return @{ @"keyCode" : @5, @"modifiers" : @(NSEventModifierFlagCommand | NSEventModifierFlagOption), @"key" : @"G" }; }
 
 // LittleDia runtime stubs (LinkMenu.m + Options.m are real)
+DPPatch DPHideCommandBarChat = { .key = @"hideCommandBarChat" };
 DPPatch DPLittleDia = { .key = @"littleDia", .title = @"Little Dia", .detail = @"", .symbol = @"macwindow", .tint = @"systemMintColor", .section = @"Links" };
 DPPatch DPLittleDiaTabLinks = { .key = @"littleDiaTabLinks", .title = @"Open Links from Tabs", .detail = @"", .symbol = @"macwindow", .tint = @"systemMintColor", .requires = @"littleDia" };
 static NSHashTable<NSWindow *> *gLittleDiaWindows;
@@ -340,6 +342,16 @@ static NSEvent *MakeRightClick(NSWindow *window) {
 - (BOOL)isFlipped { return YES; }
 @end
 
+// Dia's theme frame asks for the full screen titlebar height and answers 0, which Mission Control reads as "no preview".
+@interface NSView (DPCombPrivate)
+- (CGFloat)fullScreenTitlebarMaxHeight;
+@end
+@interface DPCombWindowFrame : NSView
+@end
+@implementation DPCombWindowFrame
+- (CGFloat)fullScreenTitlebarMaxHeight { return 0; }
+@end
+
 typedef struct {
     void *tintColorOverride;
     void *topTintColorOverride;
@@ -514,6 +526,13 @@ static void DPCombHoverCallback(bool hovered, void *context __attribute__((swift
 - (BOOL)webContents:(id)wc willShowContextMenu:(id)menu withElement:(id)element { return YES; }
 - (void)webContents:(id)wc finalizeDiscardRequest:(BOOL)discarded {}
 - (void)webContents:(id)wc didCloseWithSessionID:(id)sid {}
+@end
+
+@interface DPCombWebContentsViewCocoa : NSView
+@end
+@implementation DPCombWebContentsViewCocoa
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event source:(id<NSDraggingSource>)source { return nil; }
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)operation {}
 @end
 
 @interface DPCombWindowController : NSWindowController
@@ -774,7 +793,7 @@ static Class RegisterMockClass(Class superCls, const char *name) {
 
 static void RegisterAllMockDiaClasses(void) {
     RegisterMockClass(DPCombBaseWindow.class, DPDiaWindow);
-    RegisterMockClass(NSView.class, DPDiaWindowFrame);
+    RegisterMockClass(DPCombWindowFrame.class, DPDiaWindowFrame);
     RegisterMockClass(DPCombTintView.class, DPDiaWindowTint);
     RegisterMockClass(DPCombGradientView.class, DPDiaGradientView);
     RegisterMockClass(NSView.class, DPDiaColorView);
@@ -841,6 +860,7 @@ static void RegisterAllMockDiaClasses(void) {
     RegisterMockClass(DPCombWebContents.class, DPDiaWebContents);
     RegisterMockClass(NSObject.class, DPDiaWebContentsConfiguration);
     RegisterMockClass(DPCombWebContentChromium.class, DPDiaWebContent);
+    RegisterMockClass(DPCombWebContentsViewCocoa.class, "WebContentsViewCocoa");
     RegisterMockClass(DPCombWindowController.class, "_TtC6Window24PlatformWindowController");
     RegisterMockClass(DPCombAppConfig.class, DPDiaAppConfiguration);
     RegisterMockClass(DPCombMediaSession.class, DPDiaMediaSession);
@@ -1661,17 +1681,18 @@ static void TestNativePeekVersionContract(void) {
     DPPatch *anim = DPPatchNamed(@"peekAnimation");
     DPPatch *chat = DPPatchNamed(@"peekChat");
     DPPatch *preload = DPPatchNamed(@"peekPreload");
-    Check(anim && chat && preload, @"all three native Peek patches are registered");
+    DPPatch *drag = DPPatchNamed(@"peekDragLinks");
+    Check(anim && chat && preload && drag, @"all four native Peek patches are registered");
 
     if (gDiaVersion == DPCombDia158) {
         Check(!objc_getClass(DPDiaPeekHostView) && !objc_getClass(DPDiaPeekViewController) &&
               !objc_getClass(DPDiaPeekHostView160) && !objc_getClass(DPDiaPeekViewController160),
               @"Dia 1.58 mode registers neither 1.59 nor 1.60 Peek classes");
         Check(!DPPeekKnowsHost(), @"DPPeekKnowsHost is NO when neither Peek class pair exists");
-        Check(anim->unavailable && chat->unavailable && preload->unavailable,
-              @"all three native Peek tweaks mark unavailable on Dia 1.58");
-        Check(!anim->on && !chat->on && !preload->on,
-              @"all three native Peek tweaks stay off on Dia 1.58");
+        Check(anim->unavailable && chat->unavailable && preload->unavailable && drag->unavailable,
+              @"all four native Peek tweaks mark unavailable on Dia 1.58");
+        Check(!anim->on && !chat->on && !preload->on && !drag->on,
+              @"all four native Peek tweaks stay off on Dia 1.58");
         return;
     }
 
@@ -1683,13 +1704,13 @@ static void TestNativePeekVersionContract(void) {
           @"only this Dia's Peek host and controller classes are registered");
     Check(!strcmp(DPPeekHostViewName(), expectedHost) && !strcmp(DPPeekViewControllerName(), expectedCtrl),
           @"DPPeekHostViewName and DPPeekViewControllerName resolve this Dia's classes");
-    Check(!anim->unavailable && !chat->unavailable && !preload->unavailable,
-          @"all three native Peek tweaks stay available on this Dia");
+    Check(!anim->unavailable && !chat->unavailable && !preload->unavailable && !drag->unavailable,
+          @"all four native Peek tweaks stay available on this Dia");
     Check(DPPeekKnowsHost() && DPPeekHostClass == objc_getClass(expectedHost),
           @"DPPeekKnowsHost binds this Dia's Peek host class");
 
-    DPPatch *patches[] = { anim, chat, preload };
-    for (int i = 0; i < 3; i++)
+    DPPatch *patches[] = { anim, chat, preload, drag };
+    for (int i = 0; i < 4; i++)
         Check(patches[i]->verify(patches[i]) == nil, [NSString stringWithFormat:@"%@ verify passes while off", patches[i]->key]);
 
     DPMockWindowBundle *b = BuildMockWindow(NO, YES, @"space-peek", @[ (id)NSColor.systemBlueColor.CGColor ]);
@@ -1743,6 +1764,7 @@ static void TestNativePeekVersionContract(void) {
     SetPatchImmediate(@"peekAnimation", YES, YES);
     SetPatchImmediate(@"peekChat", YES, YES);
     SetPatchImmediate(@"peekPreload", YES, YES);
+    SetPatchImmediate(@"peekDragLinks", YES, YES);
 
     [b.pane addSubview:host];
     [host layout];
@@ -1754,15 +1776,39 @@ static void TestNativePeekVersionContract(void) {
     Check(anim->verify(anim) == nil, @"peekAnimation verify passes while on with a mounted Peek host");
     Check(chat->verify(chat) == nil, @"peekChat verify passes while on with a mounted Peek host");
     Check(preload->verify(preload) == nil, @"peekPreload verify passes while on with a mounted Peek host");
+    Check(drag->verify(drag) == nil, @"peekDragLinks verify passes while on with a mounted Peek host");
 
     [host removeFromSuperview];
     ResetAllPatchesOff();
-    Check(anim->verify(anim) == nil && chat->verify(chat) == nil && preload->verify(preload) == nil,
-          @"all three native Peek tweaks verify cleanly after turning off");
+    Check(anim->verify(anim) == nil && chat->verify(chat) == nil && preload->verify(preload) == nil && drag->verify(drag) == nil,
+          @"all four native Peek tweaks verify cleanly after turning off");
 
     [b.window close];
     gMockWindows = nil;
     gMockKeyWindow = nil;
+}
+
+#pragma mark - Test: Keep Full Screen Preview
+
+static void TestKeepFullScreenPreview(void) {
+    ResetAllPatchesOff();
+    DPMockWindowBundle *b = BuildMockWindow(NO, YES, @"space-preview", @[ (id)NSColor.systemBlueColor.CGColor, (id)NSColor.systemTealColor.CGColor ]);
+    gMockWindows = @[ b.window ];
+    gMockKeyWindow = b.window;
+    NSView *frame = b.window.contentView.superview;
+    DPPatch *preview = DPPatchNamed(@"keepFullScreenPreview");
+    Check(preview && !preview->unavailable, @"Keep Full Screen Preview is registered and available");
+    Check(DPIsKind(frame, DPDiaWindowFrame), @"the mock window's content view sits inside Dia's theme frame");
+    Check(preview->verify(preview) == nil, @"Keep Full Screen Preview verify passes while off");
+    Check([frame respondsToSelector:@selector(fullScreenTitlebarMaxHeight)] && [frame fullScreenTitlebarMaxHeight] == 0, @"the full screen titlebar height is Dia's 0 while off");
+
+    SetPatchImmediate(@"keepFullScreenPreview", YES, YES);
+    Check([frame fullScreenTitlebarMaxHeight] == 1, @"Keep Full Screen Preview raises the full screen titlebar height to 1");
+    Check(preview->verify(preview) == nil, @"Keep Full Screen Preview verify passes while on");
+
+    SetPatchImmediate(@"keepFullScreenPreview", NO, YES);
+    Check([frame fullScreenTitlebarMaxHeight] == 0, @"turning Keep Full Screen Preview off restores Dia's 0");
+    Check(preview->verify(preview) == nil, @"Keep Full Screen Preview verify passes after turning it off");
 }
 
 #pragma mark - Test 7: Multi-Cluster Permutation & Pause/Resume Teardown Stress Under ASan/UBSan
@@ -1782,7 +1828,7 @@ static void TestPermutationAndPauseStress(void) {
         @"windowMaterial", @"translucentSidebar", @"hidePinnedTabBorder",
         @"hideTabGroupBackground", @"unloadTab", @"groupTabsByDomain",
         @"collapsePinned", @"compactTabRows", @"commandBar",
-        @"peekAnimation", @"peekChat", @"peekPreload"
+        @"peekAnimation", @"peekChat", @"peekPreload", @"peekDragLinks", @"keepFullScreenPreview"
     ];
 
     @autoreleasepool {
@@ -2080,6 +2126,7 @@ int main(int argc, const char *argv[]) {
         DPRunTest(TestClusterCMenusOverlaysAndLayout);
         DPRunTest(TestClusterDLaunchFlagsAndCoveredTweaks);
         DPRunTest(TestNativePeekVersionContract);
+        DPRunTest(TestKeepFullScreenPreview);
         DPRunTest(TestCornerHeaderHideToolbarEdgeToEdgeMatrix);
         DPRunTest(TestPermutationAndPauseStress);
     }

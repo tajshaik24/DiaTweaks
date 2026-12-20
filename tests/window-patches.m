@@ -34,7 +34,7 @@ static id DPDefaults_initWithSuite(NSUserDefaults *self, SEL _cmd, NSString *nam
 }
 
 extern DPPatch DPWindowCorners, DPWindowMaterial, DPTranslucentSidebar, DPPrivateWindowTheme, DPHideTrafficLights, DPWindowControlsInSidebar, DPHideSidebarButton;
-extern DPPatch DPCompactCommandBar, DPCompactWithChat, DPTurnOffAI, DPHideSetupSuggestions, DPEdgeToEdge;
+extern DPPatch DPCompactCommandBar, DPCompactWithChat, DPHideCommandBarChat, DPTurnOffAI, DPHideSetupSuggestions, DPEdgeToEdge;
 
 static int gRoundCornerControlsCalls, gEdgeRelayoutCalls, gWindowDragCalls;
 static BOOL gIsPrivate, gHiding = YES;
@@ -45,6 +45,7 @@ static void DPStubEdgeRelayout(void) { gEdgeRelayoutCalls++; }
 DPPatch DPEdgeToEdge = { .on = NO, .relayout = DPStubEdgeRelayout };
 DPPatch DPTranslucentSidebar = { .on = NO };
 DPPatch DPCompactWithChat = { .on = NO };
+DPPatch DPHideCommandBarChat = { .on = NO };
 DPPatch DPTurnOffAI = { .on = NO };
 DPPatch DPHideSetupSuggestions = { .on = NO };
 
@@ -54,6 +55,7 @@ NSString *DPChoice(DPPatch *patch) { return gMaterialChoice; }
 void DPApplyHides(DPPatch *patch) {}
 NSString *DPVerifyHides(DPPatch *patch) { return nil; }
 void DPRoundCornerControls(NSView *container) { gRoundCornerControlsCalls++; }
+NSString *DPVerifyWindowPageCorners(NSWindow *window) { return nil; }
 CGPathRef DPReshapeCorners(CGPathRef path, CGFloat extent, CGFloat rightScale, CGFloat leftScale) { return path; }
 CAAnimation *DPReshapeDiaAnimation(CALayer *layer, CAAnimation *animation) { return animation; }
 CGPathRef DPReshapeSetPath(CALayer *layer, BOOL shadow, CGPathRef path) { return path; }
@@ -1058,6 +1060,20 @@ int main(void) {
         ntpSug.frame = NSMakeRect(0, 60, 652, 40);
         ntpSug.intrinsicHeight = 40;
 
+        // Hide Chat in Command Bar alone, with Compact Command Bar off: the chat row goes whole, Go with it, and the input keeps the line.
+        DPHideCommandBarChat.on = YES;
+        CHECK(DPCompactToolbar(ntpBar) == ntpToolbar, "Hide Chat in Command Bar compacts the New Tab bar with Compact Command Bar off");
+        CHECK(DPInlineGo(ntpToolbar) == nil, "no Go is left beside the input while the chat row is hidden");
+        CHECK(fabs(DPCompactSize(ntpPanel, NSMakeSize(652, 160)).height - 119) < 0.01,
+              "Hide Chat in Command Bar trims the New Tab bar by the chat row alone");
+        [ntpBar layout];
+        CHECK(ntpGo.alphaValue == 0 && ntpLocked.alphaValue == 0, "Hide Chat in Command Bar hides every button in the row, Go included");
+        CHECK(DPVerifyCommandBarLayout() == nil, "the bar verifies with its chat row hidden");
+        DPHideCommandBarChat.on = NO;
+        CHECK(DPCompactToolbar(ntpBar) == nil, "turning Hide Chat in Command Bar off puts the bar back");
+        [ntpBar layout];
+        CHECK(ntpGo.alphaValue == 1 && ntpLocked.alphaValue == 1, "turning Hide Chat in Command Bar off shows the chat row again");
+
         // Compact Command Bar off, Hide Setup Suggestions on: the page is trimmed by the setup rows alone, the bar says so,
         // and turning the tweak off puts the panel and the toolbar back even though the bar itself never changed size.
         DPHideSetupSuggestions.on = YES;
@@ -1181,6 +1197,11 @@ int main(void) {
         [hitA setAccessibilityLabel:@"Add files only available when you have chat usage"];
         CHECK([gFakeDefaults boolForKey:@"commandBarChatLocked"] && DPCompactToolbar(hitRoot) == hitToolbar,
               "a new label still tells the toolbar the chat is locked");
+        CHECK([hitToolbar hitTest:NSMakePoint(60, 100)] != nil, "Go still takes clicks while the bar is only compact");
+        DPHideCommandBarChat.on = YES;
+        CHECK([hitToolbar hitTest:NSMakePoint(60, 100)] == nil && [hitToolbar hitTest:NSMakePoint(20, 100)] == nil,
+              "the hidden chat row takes no clicks, Go's included");
+        DPHideCommandBarChat.on = NO;
         hitA.accessibilityLabel = @"Add files";
         [gFakeDefaults setBool:NO forKey:@"commandBarChatLocked"];
         [hitRoot removeFromSuperview];

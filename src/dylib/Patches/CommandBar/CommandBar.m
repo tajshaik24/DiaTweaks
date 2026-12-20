@@ -1,4 +1,5 @@
 #import "StdPatch/StdPatch.h"
+#import <ctype.h>
 #import <dlfcn.h>
 #import <objc/message.h>
 #import "Patches/CommandBar/Tabs.h"
@@ -60,7 +61,14 @@ static NSMenuItem *DPMainMenuItem(NSString *title) {
 
 static BOOL DPIsShortcut(NSEvent *event, NSString *menuTitle) {
     if (event.type != NSEventTypeKeyDown && event.type != NSEventTypeKeyUp) return NO;
-    return DPMatchesShortcut(event, DPMainMenuItem(menuTitle));
+    NSMenuItem *item = DPMainMenuItem(menuTitle);
+    if (DPMatchesShortcut(event, item)) return YES;
+    // Dia still opens a tab when the layout reports a non-Latin letter.
+    // Match the physical key too, so we can reuse the prepared bar.
+    NSString *key = item.keyEquivalent;
+    return [menuTitle isEqualToString:@"New Tab"] && (event.modifierFlags & DPShortcutMods) == item.keyEquivalentModifierMask
+        && key.length == 1 && [key characterAtIndex:0] < 128 && isalpha([key characterAtIndex:0])
+        && event.charactersIgnoringModifiers.length && DPEventIsKey(event, key);
 }
 
 static BOOL DPHasURL(id tab) { return [[DPValueForKey(tab, @"URL") description] length] > 0; }

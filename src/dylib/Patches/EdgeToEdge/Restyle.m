@@ -51,10 +51,29 @@ static void DPShadow_layout(NSView *self, SEL _cmd) {
     if (container) DPQueueRestyle(container, YES);
 }
 
+static BOOL DPPaneHasSavedCorners(NSView *pane) {
+    for (NSView *sub in pane.subviews)
+        if (DPLayerHasSavedRadius(sub.layer)) return YES;
+    return NO;
+}
+
+// Dia 1.62 resets each pane clip's radius and corner mask in PaneFrameView's own layout and updateLayer passes, which run when the page view resizes without laying out ContentContainerView.
+static void DPPaneFrame_layoutOrUpdateLayer(NSView *self, SEL _cmd) {
+    DPCallOriginal(DPPaneFrame_layoutOrUpdateLayer, self);
+    if (!DPEdgeToEdgeActive() && !DPPaneHasSavedCorners(self)) return;
+    NSView *container = self.superview;
+    while (container && !DPIsKind(container, DPDiaContentContainer)) container = container.superview;
+    if (container) DPRestyleContainerBody(container, NO);
+}
+
 void DPInstallRestyle(void) {
     DPHook(DPDiaContentContainer, @selector(layout), (IMP)DPContainer_layoutOrUpdateLayer);
     DPHook(DPDiaContentContainer, @selector(updateLayer), (IMP)DPContainer_layoutOrUpdateLayer);
     DPHook(DPDiaShadowView, @selector(layout), (IMP)DPShadow_layout);
+    if (objc_getClass(DPDiaPaneFrame)) {
+        DPHook(DPDiaPaneFrame, @selector(layout), (IMP)DPPaneFrame_layoutOrUpdateLayer);
+        DPHook(DPDiaPaneFrame, @selector(updateLayer), (IMP)DPPaneFrame_layoutOrUpdateLayer);
+    }
     // AppKit flips the style mask just after each will, and a screen-sized window doesn't lay out.
     NSArray<NSNotificationName> *names = @[NSWindowWillEnterFullScreenNotification, NSWindowDidEnterFullScreenNotification,
                                            NSWindowWillExitFullScreenNotification, NSWindowDidExitFullScreenNotification];

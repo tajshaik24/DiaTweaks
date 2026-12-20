@@ -70,6 +70,8 @@ void DPPeekTrackPage(id page) {
     [DPPeekKnownPages addObject:page];
 }
 
+NSArray *DPPeekKnownWebContents(void) { return DPPeekKnownPages.allObjects ?: @[]; }
+
 static NSView *DPPeekNativeViewOf(id page) {
     NSView *view = DPPeekRead(page, @selector(nativeView));
     return [view isKindOfClass:NSView.class] ? view : nil;
@@ -208,6 +210,16 @@ static id DPPeekMakePage(NSWindow *window, id source, void (^attach)(id page)) {
         ((void (*)(id, SEL, id))objc_msgSend)(page, @selector(setTopBandColorDelegate:), catcher);
     }
     DPPeekSend(page, @selector(bootstrapRenderingComplete));
+    return page;
+}
+
+// A page for Dia's own Peek, made from the source's factory like a warm page but handed straight to Dia, so it counts as a tab page.
+id DPPeekMakeNativePage(NSWindow *window, id source, NSURL *url) {
+    id page = DPPeekMakePage(window, source, ^(id page) {});
+    if (!page) return nil;
+    DPPeekMarkNonTab(page, NO);
+    DPPeekTrackPage(page);
+    DPPeekLoad(page, url);
     return page;
 }
 

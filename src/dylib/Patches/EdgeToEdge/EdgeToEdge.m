@@ -5,17 +5,44 @@ extern DPPatch DPHideTrafficLights;
 
 const CGFloat DPWindowPadding = 6;
 NSHashTable<NSView *> *DPContainers;
-static char DPRequestedFrameKey, DPRadiusKey, DPAnimationKey, DPLiftKey, DPHeaderLiftedKey, DPHeaderRetriesKey, DPRoundedBaseKey;
+static char DPRequestedFrameKey, DPRadiusKey, DPAnimationKey, DPLiftKey, DPHeaderLiftedKey, DPHeaderRetriesKey;
 static NSHashTable<NSView *> *DPHeaders;
 static Class DPDropClass, DPFlippedClass, DPPlatterClass;
 
-// Dia 1.62 moved the page padding from ContentContainerView into a FlippedView inside TabPaneDropContainerView.
+// Dia 1.62 stopped clipping the views above TabPaneDropContainerView and moved the page padding onto its FlippedView;
+// 1.61 already has that unmasked FlippedView, while an outer FlippedView under ContentContainerView still clips the page.
+static BOOL DPIsDia162PageView(NSView *v) {
+    if (!v || !DPDropClass || !DPFlippedClass) return NO;
+    if (![v isKindOfClass:DPFlippedClass]) return NO;
+    if (DPPlatterClass && [v isKindOfClass:DPPlatterClass]) return NO;
+    if (![v.superview isKindOfClass:DPDropClass]) return NO;
+    if (v.layer.masksToBounds) return NO;
+    NSView *owner = nil;
+    for (NSView *a = v.superview; a; a = a.superview)
+        if (DPIsKind(a, DPDiaContentContainer)) owner = a;
+    if (!owner || owner.layer.masksToBounds) return NO;
+    for (NSView *a = v.superview; a && a != owner; a = a.superview)
+        if (a.layer.masksToBounds) return NO;
+    return YES;
+}
+
 NSView *DPPageViewIn(NSView *container) {
     if (!container || !DPDropClass || !DPFlippedClass) return nil;
-    return DPFindView(container, ^BOOL(NSView *v) {
-        if (![v isKindOfClass:DPFlippedClass]) return NO;
-        if (DPPlatterClass && [v isKindOfClass:DPPlatterClass]) return NO;
-        return [v.superview isKindOfClass:DPDropClass];
+    return DPFindView(container, ^BOOL(NSView *v) { return DPIsDia162PageView(v); });
+}
+
+static void DPClearDropPages(NSView *container) {
+    if (!container || !DPDropClass || !DPFlippedClass) return;
+    DPFindView(container, ^BOOL(NSView *v) {
+        if ([v isKindOfClass:DPFlippedClass] && [v.superview isKindOfClass:DPDropClass]) {
+            if (DPGet(v, &DPRequestedFrameKey) || DPGet(v, &DPLiftKey) || DPGet(v, &DPAnimationKey)) {
+                [DPContainers removeObject:v];
+                DPSet(v, &DPRequestedFrameKey, nil);
+                DPSet(v, &DPAnimationKey, nil);
+                DPSet(v, &DPLiftKey, nil);
+            }
+        }
+        return NO;
     });
 }
 
@@ -75,47 +102,94 @@ static CGFloat DPOwnerCornerRadius(NSView *container) {
 
 CGFloat DPBaseCornerRadius(NSView *container) {
     CALayer *layer = DPRoundedContent(container).layer;
-    NSNumber *saved = layer ? DPGet(layer, &DPRoundedBaseKey) : nil;
-    if (saved) return saved.doubleValue;
+    NSArray *saved = layer ? DPGet(layer, &DPRoundedBaseKey) : nil;
+    if (saved) return [saved[0] doubleValue];
     if (layer && layer.cornerRadius > 0) return layer.cornerRadius;
     return DPOwnerCornerRadius(container);
 }
 
-static void DPSetCornerRadius(NSView *container, CGFloat inset, BOOL markNeedsLayout) {
+// Dia 1.62 clips its pages at 12 pt inside a container that reports 10 pt, so each clip layer grows from its own stock radius
+// to meet the window's corner (the container's radius plus the padding) as the page closes, then by the window's growth.
+static BOOL DPSyncLayerRadius(CALayer *layer, CGFloat closed, CGFloat windowBase, CGFloat growth, BOOL restoring) {
+    if (!layer) return NO;
+    if (restoring) {
+        NSArray *saved = DPGet(layer, &DPRoundedBaseKey);
+        if (!saved) return NO;
+        CGFloat layerBase = [saved[0] doubleValue];
+        DPSet(layer, &DPRoundedBaseKey, nil);
+        if (fabs(layer.cornerRadius - layerBase) <= 0.001) return NO;
+        DPWithoutAnimation(^{ layer.cornerRadius = layerBase; });
+        return YES;
+    }
+    CGFloat layerBase = [DPDiaValue(layer, &DPRoundedBaseKey, @(layer.cornerRadius)) doubleValue];
+    CGFloat layerInset = closed * MAX(0, windowBase - layerBase);
+    CGFloat layerTarget = MAX(0, layerBase + layerInset + growth);
+    DPOverride(layer, &DPRoundedBaseKey, @(layerBase), @(layerTarget));
+    if (fabs(layer.cornerRadius - layerTarget) <= 0.001) return NO;
+    DPWithoutAnimation(^{ layer.cornerRadius = layerTarget; });
+    return YES;
+}
+
+// Calls `block` for each pane frame and platter under `view`, without walking into their web content.
+static void DPEachPaneOrPlatter(NSView *view, Class pane, Class platter, void (^block)(NSView *)) {
+    for (NSView *sub in view.subviews) {
+        if ((pane && [sub isKindOfClass:pane]) || (platter && [sub isKindOfClass:platter])) block(sub);
+        else DPEachPaneOrPlatter(sub, pane, platter, block);
+    }
+}
+
+static BOOL DPClipsCorners(CALayer *layer) {
+    return layer.masksToBounds && (layer.cornerRadius > 0 || DPLayerHasSavedRadius(layer));
+}
+
+// `closed` is how far the page has closed its padding, 0 to 1.
+static void DPSetCornerRadius(NSView *container, CGFloat closed, BOOL markNeedsLayout) {
     NSView *owner = DPCornerOwner(container);
     CGFloat *radius = owner ? DPIvar(owner, "cornerRadius") : NULL;
     if (!radius) return;
     CGFloat growth = DPWindowCornerGrowth(container.window);
-    if (inset == 0 && growth == 0 && !DPGet(owner, &DPRadiusKey)) return;
-    CGFloat base = DPOwnerCornerRadius(container), target = MAX(0, base + inset + growth);
-    if (target != base) DPOverride(owner, &DPRadiusKey, @(base), @(target));
+    BOOL restoring = closed == 0 && growth == 0;
+    if (restoring && !DPGet(owner, &DPRadiusKey)) return;
+    CGFloat base = DPOwnerCornerRadius(container), windowBase = base + DPWindowPadding;
+    CGFloat target = MAX(0, base + closed * DPWindowPadding + growth);
+    // Kept even when it lands back on Dia's radius, since the clip layers may not and restoring is keyed on it.
+    if (!restoring) DPOverride(owner, &DPRadiusKey, @(base), @(target));
     else if (DPGet(owner, &DPRadiusKey)) DPSet(owner, &DPRadiusKey, nil);
-    CALayer *layer = DPRoundedContent(container).layer;
-    BOOL restoring = inset == 0 && growth == 0;
-    CGFloat layerTarget = target;
-    // 1.62's clipped page layer starts at 12 pt while the container reports 10 pt; keep its own base to restore exactly.
-
-    if (layer && restoring && DPGet(layer, &DPRoundedBaseKey)) layerTarget = [DPGet(layer, &DPRoundedBaseKey) doubleValue];
-    if (layer && !restoring && !DPGet(layer, &DPRoundedBaseKey)) DPSet(layer, &DPRoundedBaseKey, @(layer.cornerRadius));
-    BOOL changed = *radius != target;
+    __block BOOL changed = *radius != target;
     *radius = target;
-    if (layer && fabs(layer.cornerRadius - layerTarget) > 0.001) {
-        DPWithoutAnimation(^{ layer.cornerRadius = layerTarget; });
-        changed = YES;
-    }
-    if (layer && restoring && DPGet(layer, &DPRoundedBaseKey)) DPSet(layer, &DPRoundedBaseKey, nil);
+    changed |= DPSyncLayerRadius(DPRoundedContent(container).layer, closed, windowBase, growth, restoring);
+    // Dia 1.62 clips each pane of a split on its own, and the platter behind a split has its own radius too.
+    NSView *searchRoot = DPPageViewIn(owner) ?: container;
+    DPEachPaneOrPlatter(owner, objc_getClass(DPDiaPaneFrame), DPPlatterClass, ^(NSView *view) {
+        if (DPPlatterClass && [view isKindOfClass:DPPlatterClass]) {
+            CALayer *layer = view.layer;
+            if (!DPClipsCorners(layer) || (growth == 0 && !DPLayerHasSavedRadius(layer))) return;
+            changed |= DPSyncLayerRadius(layer, 0, windowBase, growth, restoring || growth == 0);
+            return;
+        }
+        if (view != searchRoot && ![view isDescendantOf:searchRoot]) return;
+        for (NSView *clip in view.subviews) {
+            if (!DPClipsCorners(clip.layer)) continue;
+            changed |= DPSyncLayerRadius(clip.layer, closed, windowBase, growth, restoring);
+            break;
+        }
+    });
     if (changed && markNeedsLayout) container.needsLayout = YES;
 }
 
 void DPSyncCornerRadius(NSView *container) {
     BOOL active = DPEdgeToEdgeActive();
-    if (!active && !DPGet(container, &DPRadiusKey)) return;
+    NSView *owner = DPCornerOwner(container);
+    if (!active && !DPGet(owner, &DPRadiusKey)) return;
     NSValue *requested = DPRequestedFrame(container);
-    if (!requested) return;
+    if (!requested) {
+        if (DPWindowCorners.on && !DPEdgeToEdge.on && DPEdgeToEdge.progress <= 0) DPSetCornerRadius(container, 0, NO);
+        return;
+    }
     CGFloat amount = active ? DPEdgeToEdgeAmount(container) : 0;
     NSRect dia = requested.rectValue;
     NSRect adjusted = amount > 0 ? DPEdgeToEdgeFrame(container, dia, amount) : dia;
-    DPSetCornerRadius(container, NSEqualRects(adjusted, dia) ? 0 : amount * DPWindowPadding, NO);
+    DPSetCornerRadius(container, NSEqualRects(adjusted, dia) ? 0 : amount, NO);
 }
 
 void DPAnimateLayer(NSView *container, CALayer *layer, NSString *key, id value) {
@@ -170,7 +244,7 @@ static NSRect DPPrepareFrame(NSView *self, NSRect frame, BOOL *recordingOut) {
     CGFloat amount = active && DPMayAdjust(self) ? DPEdgeToEdgeAmount(self) : 0;
     NSRect adjusted = amount > 0 ? DPEdgeToEdgeFrame(self, frame, amount) : frame;
     if (recording) {
-        DPSetCornerRadius(self, NSEqualRects(adjusted, frame) ? 0 : amount * DPWindowPadding, YES);
+        DPSetCornerRadius(self, NSEqualRects(adjusted, frame) ? 0 : amount, YES);
         DPNoteLift(self, DPTopLift(self, frame, adjusted));
     }
     *recordingOut = recording;
@@ -193,6 +267,7 @@ static void DPContainer_setFrame(NSView *self, SEL _cmd, NSRect frame) {
         DPCallOriginal(DPContainer_setFrame, self, frame);
         return;
     }
+    DPClearDropPages(self);
     BOOL recording = NO;
     NSRect adjusted = DPPrepareFrame(self, frame, &recording);
     CGFloat wasX = NSMinX(self.frame);
@@ -202,7 +277,13 @@ static void DPContainer_setFrame(NSView *self, SEL _cmd, NSRect frame) {
 }
 
 static void DPPage_setFrame(NSView *self, SEL _cmd, NSRect frame) {
-    if (!DPDropClass || ![self.superview isKindOfClass:DPDropClass] || (DPPlatterClass && [self isKindOfClass:DPPlatterClass])) {
+    if (!DPIsDia162PageView(self)) {
+        if (DPGet(self, &DPRequestedFrameKey) || DPGet(self, &DPLiftKey)) {
+            [DPContainers removeObject:self];
+            DPSet(self, &DPRequestedFrameKey, nil);
+            DPSet(self, &DPAnimationKey, nil);
+            DPSet(self, &DPLiftKey, nil);
+        }
         DPCallOriginal(DPPage_setFrame, self, frame);
         return;
     }
@@ -296,6 +377,7 @@ void DPRelayoutContainers(void) {
             [DPContainers removeObject:container];
             [DPContainers addObject:page];
         } else {
+            DPClearDropPages(container);
             [DPContainers addObject:container];
         }
     }
@@ -322,9 +404,11 @@ static NSString *DPVerifyEdgeToEdge(DPPatch *patch) {
             if (patch->on) return @"never saw Dia place the web content";
             continue;
         }
-        CALayer *layer = DPRoundedContent(container).layer;
+        // A Dia 1.62 split clips each pane on its own, so the page's two outer edges can be different layers.
+        CALayer *left = nil, *right = nil;
+        DPEdgeClips(container, &left, &right);
         BOOL square = patch->on && DPFullScreen(container);
-        if (layer && (DPCornersRound(layer, YES) == square || (!DPSidebarPage(container) && DPCornersRound(layer, NO) == square)))
+        if (left && right && (DPCornersRound(right, YES) == square || (!DPSidebarPage(container) && DPCornersRound(left, NO) == square)))
             return square ? @"corners stay round in full screen" : @"corners are square out of full screen";
         if (!patch->on || DPEdgeToEdgeAmount(subject) == 0 || DPChatCard(subject)) {
             if (!NSEqualRects(subject.frame, requested.rectValue)) return @"web content isn't where Dia put it";
@@ -333,6 +417,39 @@ static NSString *DPVerifyEdgeToEdge(DPPatch *patch) {
         NSEdgeInsets gaps = DPGaps(subject.superview, subject.frame);
         if (fabs(gaps.right) > 0.5 || fabs(gaps.bottom) > 0.5) return @"web content doesn't reach the window's edge";
         if (DPIsPadding(gaps.top) || DPIsPadding(gaps.left)) return @"padding left around web content";
+    }
+    return nil;
+}
+
+// Checks the page corners Window Corners sets, which Edge-to-Edge's own check can't: they change with the window's radius out of full screen.
+NSString *DPVerifyWindowPageCorners(NSWindow *window) {
+    if (!window || DPWindowFullScreen(window)) return nil;
+    for (NSView *container in DPFindViews(DPDiaContentContainer)) {
+        if (container.window != window || container.hiddenOrHasHiddenAncestor) continue;
+        NSView *subject = DPPageViewIn(container) ?: container;
+        NSValue *requested = DPRequestedFrame(subject);
+        if (!requested) {
+            if (DPWindowCorners.on && DPWindowCornerGrowth(window) != 0) return @"never saw Dia place the web content";
+            continue;
+        }
+        if (DPChatCard(subject)) continue;
+        CALayer *left = nil, *right = nil;
+        DPEdgeClips(container, &left, &right);
+        if (!left) continue;
+        CGFloat amount = (DPEdgeToEdge.on || DPEdgeToEdge.progress > 0) ? DPEdgeToEdgeAmount(subject) : 0;
+        NSRect dia = requested.rectValue, adjusted = amount > 0 ? DPEdgeToEdgeFrame(subject, dia, amount) : dia;
+        CGFloat closed = NSEqualRects(adjusted, dia) ? 0 : amount;
+        CGFloat windowBase = DPOwnerCornerRadius(subject) + DPWindowPadding;
+        CALayer *clips[] = { left, right != left ? right : nil };
+        for (size_t i = 0; i < 2; i++) {
+            CALayer *layer = clips[i];
+            if (!layer) continue;
+            NSArray *saved = DPGet(layer, &DPRoundedBaseKey);
+            CGFloat layerBase = saved ? [saved[0] doubleValue] : layer.cornerRadius;
+            CGFloat expected = MAX(0, layerBase + closed * MAX(0, windowBase - layerBase) + DPWindowCornerGrowth(window));
+            if (fabs(layer.cornerRadius - expected) > 0.5)
+                return DPWindowCorners.on ? @"web page corners aren’t concentric with the window" : @"web page corners keep the chosen radius";
+        }
     }
     return nil;
 }

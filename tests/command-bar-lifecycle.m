@@ -6,6 +6,8 @@
 #import "Patches/KeepWindowsActive/KeepWindowsActive.m"
 #import "runloop.h"
 NSInteger DPSafeMode;
+DPPatch *const *DPPatches;
+NSUInteger DPPatchCount;
 BOOL DPPaused, DPPausedAtLaunch;
 NSNotificationName const DPPatchesDidChangeNotification = @"DPPatchesDidChange";
 
@@ -534,7 +536,8 @@ static void DPCheckNewTabAfterPick(Class pageCls, Class stripCls, BOOL hiding, B
     for (int round = 1; round <= 3; round++) {
         NSString *again = [NSString stringWithFormat:@"%@, ⌘T %d", what, round];
         gHandToDiaCalls = 0;
-        CHECK(DPCommandBarKey(DPKey(window, @"t", 17)) == nil && gHandToDiaCalls == 1, [@"⌘T goes on to Dia for a new tab: " stringByAppendingString:again].UTF8String);
+        NSString *letter = @[ @"t", @"е", @"τ" ][round - 1];  // English, Russian, Greek
+        CHECK(DPCommandBarKey(DPKey(window, letter, 17)) == nil && gHandToDiaCalls == 1, [@"⌘T goes on to Dia for a new tab: " stringByAppendingString:again].UTF8String);
         DPFakeTab *fresh = DPTab([NSString stringWithFormat:@"%@-new%d", name, round], @"");
         fresh.onFocus = focuses;
         [script.front.appleScriptTabs addObject:fresh];
@@ -1527,16 +1530,26 @@ int main(void) {
         CHECK(DPGet(clicks, &DPClosedAtKey) != nil && fabs([DPGet(clicks, &DPClosedAtKey) doubleValue] - NSProcessInfo.processInfo.systemUptime) < 5,
               "Close Tab's chord stamps a close on the clock the other stamps use");
         DPSet(clicks, &DPClosedAtKey, nil);
+        gShowSpare = YES;
+        NSEvent *russianT = DPKey(clicks, @"е", 17);
+        CHECK(!DPCommandBarKey(russianT) && !DPCommandBarKey(DPKey(clicks, @"τ", 17)),
+              "Russian and Greek Command-T use the prepared bar");
+        gShowSpare = NO;
+        CHECK(!DPIsShortcut(DPKey(clicks, @"е", 14), @"New Tab") && !DPIsShortcut(DPKey(clicks, @"x", 17), @"New Tab"),
+              "a different physical key or ASCII letter stays with Dia");
+        CHECK(!DPIsShortcut(DPKey(clicks, @"", 17), @"New Tab"), "ignore keys without text");
         NSMenuItem *replaced = [fileMenu itemWithTitle:@"New Tab"];
         [fileMenu removeItem:replaced];
         [fileMenu addItemWithTitle:@"New Tab" action:@selector(newTab:) keyEquivalent:@"y"];
         CHECK(DPIsShortcut(DPKey(clicks, @"y", 16), @"New Tab") && !DPIsShortcut(DPKey(clicks, @"t", 17), @"New Tab"),
               "a menu item Dia replaces is looked up again");
+        CHECK(!DPIsShortcut(DPKey(clicks, @"е", 17), @"New Tab") && DPIsShortcut(DPKey(clicks, @"н", 16), @"New Tab"),
+              "the physical key follows a remapped New Tab shortcut");
         [fileMenu itemWithTitle:@"New Tab"].keyEquivalent = @"t";
 
         DPCommandBar.on = NO;
         DPApplyCommandBar(&DPCommandBar);
-        CHECK(DPKeyMonitor == nil, "with the bar off no key monitor runs");
+        CHECK(DPKeyMonitor == nil && DPCommandBarKey(russianT) == russianT, "with the bar off Command-T stays with Dia");
         DPCommandBar.on = YES;
         DPApplyCommandBar(&DPCommandBar);
         id monitor = DPKeyMonitor;

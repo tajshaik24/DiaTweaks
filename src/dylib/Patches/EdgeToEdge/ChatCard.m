@@ -1,9 +1,14 @@
 #import "EdgeToEdge.h"
 
+// The Dia radius an Edge-to-Edge or Window Corners override saved on a layer, which is still set while that layer is square.
+char DPRoundedBaseKey;
+
+BOOL DPLayerHasSavedRadius(CALayer *layer) { return layer && DPGet(layer, &DPRoundedBaseKey) != nil; }
+
 NSView *DPRoundedContent(NSView *container) {
     return DPFindView(container, ^BOOL(NSView *v) {
         return v != container && !v.hidden && !DPIsKind(v, DPDiaWorkspacePlatter)
-            && v.layer.masksToBounds && v.layer.cornerRadius > 0;
+            && v.layer.masksToBounds && (v.layer.cornerRadius > 0 || DPLayerHasSavedRadius(v.layer));
     });
 }
 

@@ -86,6 +86,7 @@ body:
         - Darken Page Behind
         - Shadow Behind Bar
         - Hide Setup Suggestions
+        - Hide Chat in Command Bar
         - Hide History Suggestions
         - Hide New Tab Logo
         - Hide Default Browser Banner
@@ -106,6 +107,7 @@ body:
         - Zoom on Double-Click
         - Drag Window from Page
         - Hide Window Controls
+        - Keep Full Screen Preview
         - Window Controls in Sidebar
         - App Icon
         - Local Tweaks
@@ -127,6 +129,7 @@ body:
         - Genie Animation for Peek
         - AI Side Chat in Peek
         - Preload Peek on Hover
+        - Drag Links to Peek
         - Hide Link Address
         - uBlock Origin
         - Split TLS ClientHello

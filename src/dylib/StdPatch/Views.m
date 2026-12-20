@@ -210,7 +210,8 @@ void *DPIvar(id object, const char *name) {
 @end
 
 id DPSwiftValue(id object, NSString *key) {
-    return [object respondsToSelector:@selector(safeSwiftValueForKey:)] ? [object safeSwiftValueForKey:key] : nil;
+    if (!object || !key || ![object respondsToSelector:@selector(safeSwiftValueForKey:)]) return nil;
+    @try { return [object safeSwiftValueForKey:key]; } @catch (NSException *exception) { return nil; }
 }
 
 NSMenu *DPTabContextMenu(NSView *tab) {

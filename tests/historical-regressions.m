@@ -148,6 +148,30 @@ BOOL DPShortcutMatches(NSEvent *event, DPPatch *patch) {
 }
 @end
 
+// Dia 1.62 draws a tab's panes in one coalesced view whose controller holds a wrapper per pane in paneControllers.
+@interface DPPinCoalescedController : NSObject {
+@public
+    id paneControllers;
+    NSString *tabID;
+}
+@end
+@implementation DPPinCoalescedController
+- (id)safeSwiftValueForKey:(NSString *)key {
+    if ([key isEqualToString:@"paneControllers"]) return paneControllers;
+    if ([key isEqualToString:@"tabID"]) return tabID;
+    return nil;
+}
+@end
+
+@interface DPPinPaneEntry : NSObject {
+@public
+    id controller;
+}
+@end
+@implementation DPPinPaneEntry
+- (id)safeSwiftValueForKey:(NSString *)key { return [key isEqualToString:@"controller"] ? controller : nil; }
+@end
+
 @interface DPPinContentViewModel : NSObject {
 @public
     id delegate;
@@ -190,6 +214,7 @@ BOOL DPShortcutMatches(NSEvent *event, DPPatch *patch) {
 
 @interface _TtC5TabUI7TabView : NSView
 @property (nonatomic, strong) NSDictionary *contentViews;
+@property (nonatomic, strong) NSView *coalescedContentView;
 @property (nonatomic, strong) DPPinTabViewModel *viewModel;
 @property (nonatomic) BOOL pinned;
 @property (nonatomic) BOOL omitPinItems;
@@ -202,6 +227,7 @@ BOOL DPShortcutMatches(NSEvent *event, DPPatch *patch) {
 @implementation _TtC5TabUI7TabView
 - (id)safeSwiftValueForKey:(NSString *)key {
     if ([key isEqualToString:@"contentViews"]) return self.contentViews;
+    if ([key isEqualToString:@"coalescedContentView"]) return self.coalescedContentView;
     if ([key isEqualToString:@"viewModel"]) return self.viewModel;
     return nil;
 }
@@ -433,6 +459,24 @@ static _TtC5TabUI7TabView *MakePinTab(NSString *tabID, NSArray<NSString *> *cont
     return tab;
 }
 
+static DPPinPaneEntry *MakePinPane(id controller) {
+    DPPinPaneEntry *entry = [DPPinPaneEntry new];
+    entry->controller = controller;
+    return entry;
+}
+
+// Dia 1.62: contentViews stays empty and the one coalesced view's controller holds the panes.
+static _TtC5TabUI7TabView *MakePinCoalescedTab(NSString *tabID, NSArray<NSString *> *contentIDs, NSString *coalescedTabID, id paneControllers) {
+    DPPinCoalescedController *coalesced = [DPPinCoalescedController new];
+    coalesced->paneControllers = paneControllers;
+    coalesced->tabID = coalescedTabID;
+    _TtC5TabUI14TabContentView *content = MakePinContent(coalesced);
+    _TtC5TabUI7TabView *tab = MakePinTab(tabID, contentIDs, @{});
+    tab.coalescedContentView = content;
+    [tab addSubview:content];
+    return tab;
+}
+
 static void TestPinTabShortcutURLResolutionAndVerify(void) {
     DPPinTabShortcut.on = YES;
     DPInstallPinTabShortcut();
@@ -554,6 +598,69 @@ static void TestPinTabShortcutURLResolutionAndVerify(void) {
     CHECK(keyMonitor(cmdD) == cmdD && !tab161.pinned && tab161.pinCalls == 1 && tab161.dockCalls == 0,
           "Cmd+D passes through when Dia 1.61 disables the pin items");
     [tab161 removeFromSuperview];
+
+    // 8. Dia 1.62: contentViews is empty and one coalesced view holds the tab's panes.
+    NSString *tabID162 = @"44444444-4444-4444-4444-444444444444";
+    NSURL *url162 = [NSURL URLWithString:@"https://example.test/dia-162"];
+    DPPinActiveState *active162 = [DPPinActiveState new];
+    active162.url = url162;
+    _TtC5TabUI33TabWebContentAttributesController *attrs162 = [_TtC5TabUI33TabWebContentAttributesController new];
+    attrs162.active = active162;
+    DPPinController160 *ctrl162 = [DPPinController160 new];
+    ctrl162->attributesController = attrs162;
+    ctrl162->tabID = tabID162;
+    _TtC5TabUI7TabView *tab162 = MakePinCoalescedTab(tabID162, @[ paneA ], tabID162, @{ paneA : MakePinPane(ctrl162) });
+    [win.contentView addSubview:tab162];
+    CHECK([tab162.contentViews count] == 0 && tab162.coalescedContentView != nil, "Dia 1.62 mock tab has empty contentViews and a coalesced view");
+    CHECK([DPTabURL(tab162) isEqual:url162], "Dia 1.62 single pane resolves DPTabURL through paneControllers");
+    CHECK(DPVerifyPinTabShortcut(&DPPinTabShortcut) == nil, "DPVerifyPinTabShortcut passes for a Dia 1.62 single-pane tab");
+    CHECK(keyMonitor(cmdD) == nil && tab162.pinCalls == 1 && tab162.replaceCalls == 1,
+          "Cmd+D pins and replaces pinned URL on a Dia 1.62 single-pane tab");
+    [tab162 removeFromSuperview];
+
+    // The panes can also come as a list, and a pane's controller as the entry itself rather than a wrapper.
+    _TtC5TabUI7TabView *tab162List = MakePinCoalescedTab(tabID162, @[ paneA ], tabID162, @[ ctrl162 ]);
+    [win.contentView addSubview:tab162List];
+    CHECK([DPTabURL(tab162List) isEqual:url162], "Dia 1.62 paneControllers as a list resolves DPTabURL");
+    [tab162List removeFromSuperview];
+
+    // With no URL on the pane, the coalesced controller's tab ID reaches the script URL, whatever the tab's own view model says.
+    gScriptTabURLs[tabIDScript] = urlScript;
+    DPPinController160 *ctrl162Script = [DPPinController160 new];
+    ctrl162Script->attributesController = attrsEmpty;
+    _TtC5TabUI7TabView *tab162Script = MakePinCoalescedTab(nil, @[ paneA ], tabIDScript, @{ paneA : MakePinPane(ctrl162Script) });
+    [win.contentView addSubview:tab162Script];
+    CHECK([DPTabURL(tab162Script) isEqual:urlScript], "Dia 1.62 coalesced controller's tab ID resolves DPTabURL via DPScriptTabURL");
+    [tab162Script removeFromSuperview];
+
+    // A split reads as no URL, even when the tab's state lists one content ID that would otherwise resolve through the script URL.
+    DPPinController160 *ctrl162Other = [DPPinController160 new];
+    ctrl162Other->attributesController = attrsEmpty;
+    ctrl162Other->tabID = tabIDScript;
+    _TtC5TabUI7TabView *split162 = MakePinCoalescedTab(tabIDScript, @[ paneA ], tabIDScript,
+                                                       @{ paneA : MakePinPane(ctrl162), paneB : MakePinPane(ctrl162Other) });
+    [win.contentView addSubview:split162];
+    CHECK(DPTabURL(split162) == nil, "Dia 1.62 split with two paneControllers returns nil from DPTabURL");
+    CHECK(DPVerifyPinTabShortcut(&DPPinTabShortcut) == nil, "DPVerifyPinTabShortcut passes for a Dia 1.62 split tab");
+    CHECK(keyMonitor(cmdD) == nil && split162.pinCalls == 1 && split162.replaceCalls == 0,
+          "Cmd+D pins a Dia 1.62 split tab without replacing a pinned URL");
+    [split162 removeFromSuperview];
+
+    _TtC5TabUI7TabView *empty162 = MakePinCoalescedTab(tabIDScript, @[ paneA ], tabIDScript, @{});
+    [win.contentView addSubview:empty162];
+    CHECK(DPTabURL(empty162) == nil, "Dia 1.62 tab with no paneControllers returns nil from DPTabURL");
+    [empty162 removeFromSuperview];
+
+    // Verify still fails when the one pane exposes no URL and the script has none.
+    [gScriptTabURLs removeAllObjects];
+    DPPinControllerBroken *ctrl162Broken = [DPPinControllerBroken new];
+    ctrl162Broken->tabID = tabIDScript;
+    _TtC5TabUI7TabView *broken162 = MakePinCoalescedTab(tabIDScript, @[ paneA ], tabIDScript, @{ paneA : MakePinPane(ctrl162Broken) });
+    [win.contentView addSubview:broken162];
+    verifyErr = DPVerifyPinTabShortcut(&DPPinTabShortcut);
+    CHECK([verifyErr isEqualToString:@"can't read a tab's URL"],
+          "DPVerifyPinTabShortcut fails when a Dia 1.62 pane lacks webContentURL and attributesController and no script URL");
+    [broken162 removeFromSuperview];
 
     gScriptTabURLs = nil;
     gTestWindows = nil;

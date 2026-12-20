@@ -356,14 +356,14 @@ static void DPCheckManifest(void) {
     expect(byKey[@"windowCorners"][@"choice"] == NSNull.null && byKey[@"windowCorners"][@"shortcut"] == NSNull.null, @"a tweak without them says null");
     expectEqual(byKey[@"windowCorners"][@"settings"], (@[ @{ @"key" : @"windowCornerRadius", @"type" : @"number", @"default" : @26, @"min" : @0, @"max" : @26 } ]), @"Window Corners declares its radius");
     expectEqual(byKey[@"commandBarBlur"][@"settings"][1], (@{ @"key" : @"commandBarBlurWindow", @"type" : @"bool", @"default" : @NO, @"min" : NSNull.null, @"max" : NSNull.null }), @"a bool setting has no range");
-    expect(!byKey[@"peek"] && !byKey[@"peekPinnedLinks"] && !byKey[@"peekDragLinks"], @"DiaTweaks' own Peek and its two companions are gone, so the manifest doesn't list them");
+    expect(!byKey[@"peek"] && !byKey[@"peekPinnedLinks"], @"DiaTweaks' own Peek and Peek from Pinned Tabs are gone, so the manifest doesn't list them");
     expect(byKey[@"peekAnimation"] && ![byKey[@"peekAnimation"][@"defaultOn"] boolValue] && byKey[@"peekAnimation"][@"requires"] == NSNull.null, @"Genie Animation for Peek is built in, off by default and doesn't need Peek");
     expectEqual([byKey[@"peekAnimation"][@"settings"] valueForKey:@"key"], (@[ @"nativePeekGenie", @"nativePeekDarkness", @"nativePeekSpeed" ]), @"Genie Animation for Peek declares three settings");
     expectEqual(byKey[@"peekAnimation"][@"settings"], (@[ @{ @"key" : @"nativePeekGenie", @"type" : @"bool", @"default" : @YES, @"min" : NSNull.null, @"max" : NSNull.null },
                                                          @{ @"key" : @"nativePeekDarkness", @"type" : @"number", @"default" : @0.45, @"min" : @0, @"max" : @1 },
                                                          @{ @"key" : @"nativePeekSpeed", @"type" : @"number", @"default" : @0.9, @"min" : @0.25, @"max" : @3 } ]),
                 @"with their ranges");
-    for (NSString *key in @[ @"peekChat", @"peekPreload" ]) {
+    for (NSString *key in @[ @"peekChat", @"peekPreload", @"peekDragLinks" ]) {
         expect(byKey[key] && ![byKey[key][@"defaultOn"] boolValue] && byKey[key][@"requires"] == NSNull.null, [key stringByAppendingString:@" is built in, off by default and doesn't need Peek"]);
         expectEqual(byKey[key][@"settings"], @[], [key stringByAppendingString:@" has no settings of its own"]);
     }

@@ -54,6 +54,7 @@ void DPPeekChatSyncWindow(NSWindow *window);
 void DPPeekChatSyncAll(void);
 
 void DPPeekTrackPage(id page);
+NSArray *DPPeekKnownWebContents(void);
 id DPPeekWebContentsUnder(NSView *container);
 id DPPeekSourceWebContentsIn(NSWindow *window, NSView *excludingSubtree);
 void DPPeekRegisterNativePreload(BOOL (*isEnabled)(void), BOOL (*hasOpenNativePeek)(NSWindow *window));
@@ -61,6 +62,7 @@ void DPPeekSyncHoverMonitor(void);
 // A page warmed for another source (maybe another profile) never matches; only a nil source is a wildcard.
 id DPPeekTakeWarmForSource(NSWindow *window, id source, NSURL *url);
 id DPPeekTakeWarmForURL(NSWindow *window, NSURL *url);
+id DPPeekMakeNativePage(NSWindow *window, id source, NSURL *url);
 void DPPeekDiscardPage(id page, NSView *host);
 BOOL DPPeekCanOpen(id source);
 void DPPeekWarm(NSWindow *window, id source, NSURL *url);

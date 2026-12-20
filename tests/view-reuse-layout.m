@@ -33,7 +33,7 @@ static NSString *DPTestSuiteName(void) {
 }
 @end
 
-DPPatch DPTranslucentSidebar, DPCompactWithChat, DPLittleDia, DPLittleDiaRemember;
+DPPatch DPTranslucentSidebar, DPCompactWithChat, DPHideCommandBarChat, DPLittleDia, DPLittleDiaRemember;
 DPPatch DPHideToolbar, DPShowLoadingProgress, DPHideTrafficLights, DPWindowControlsInSidebar, DPHideSidebarButton;
 BOOL DPTabsAtTop(NSWindow *window) { return NO; }
 NSHashTable<NSView *> *DPPanes;

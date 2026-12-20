@@ -317,8 +317,8 @@ build/command-bar-swap: tests/command-bar-swap.m src/dylib/Patches/CommandBar/Co
 build/command-bar-spare: tests/command-bar-spare.m tests/runloop.h src/dylib/Patches/CommandBar/CommandBarSpare.m src/dylib/Patches/CommandBar/CommandBarSpareMaker.m src/dylib/Patches/CommandBar/HideTab.m src/dylib/Patches/CommandBar/HideTabButton.m $(S_BARTABS) src/dylib/Patches/CommandBar/CommandBarOverlay.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/CommandBar/Tabs.h $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
 	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/command-bar-spare.m $(S_BARTABS) $(S_HOOK) $(S_VIEWS)
 
-build/command-bar-lifecycle: tests/command-bar-lifecycle.m src/dylib/Patches/CommandBar/CommandBar.m $(S_BARTABS) src/dylib/Patches/CommandBar/CommandBarOverlay.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/CommandBar/Tabs.h src/dylib/Patches/CommandBar/AutoPip.h src/dylib/Patches/CompactCommandBar/CompactCommandBar.h $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
-	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/command-bar-lifecycle.m $(S_BARTABS) $(S_HOOK) $(S_VIEWS)
+build/command-bar-lifecycle: tests/command-bar-lifecycle.m src/dylib/StdPatch/Shortcut.m src/dylib/Patches/CommandBar/CommandBar.m $(S_BARTABS) src/dylib/Patches/CommandBar/CommandBarOverlay.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/CommandBar/Tabs.h src/dylib/Patches/CommandBar/AutoPip.h src/dylib/Patches/CompactCommandBar/CompactCommandBar.h $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
+	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/command-bar-lifecycle.m src/dylib/StdPatch/Shortcut.m $(S_BARTABS) $(S_HOOK) $(S_VIEWS)
 
 SIDEBAR_GRAIN_DIR := src/dylib/Patches/SidebarGrain
 SIDEBAR_GRAIN := $(call OBJ,$(addprefix $(SIDEBAR_GRAIN_DIR)/,GrainView.m GrainAppearance.m GrainMaterial.m TextureMaterial.m TexturePatterns.m GrainSettings.m GrainControls.m GrainHosts.m GrainMenu.m) \
@@ -406,6 +406,15 @@ check-peek-native-preload: build/peek-native-preload
 check: check-peek-native-preload
 .PHONY: check-peek-native-preload
 
+build/peek-drag-links: tests/peek-drag-links.m tests/peek-classes.h tests/runloop.h src/dylib/Patches/PeekDragLinks/PeekDragLinks.m src/dylib/Patches/PeekDragLinks/PeekDragLinks.h $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h src/dylib/Patches/NativePeek/NativePeek.h src/dylib/Patches/PeekAnimation/*.h) | build
+	clang $(CFLAGS) $(SANITIZE) -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/peek-drag-links.m $(S_HOOK) $(S_VIEWS)
+
+check-peek-drag-links: build/peek-drag-links
+	build/peek-drag-links
+
+check: check-peek-drag-links
+.PHONY: check-peek-drag-links
+
 HIDE_TOOLBAR_OFF := $(addprefix $(HIDE_TOOLBAR_DIR)/,HideToolbar.h HideToolbar.m Layout.m Hover.m Permission.m KeepBookmarks.m PlainTab.m ProgressLine.m ProgressColors.m LoadingProgress.m) src/dylib/Patches/PeekURLBar/PeekURLBar.h
 build/hide-toolbar-off: tests/hide-toolbar-off.m $(HIDE_TOOLBAR_OFF) $(O_HOOK) $(O_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
 	clang $(CFLAGS) -Isrc/dylib -framework AppKit -framework QuartzCore -framework Metal -o $@ tests/hide-toolbar-off.m $(O_HOOK) $(O_VIEWS)
@@ -491,9 +500,11 @@ $(eval $(call DIA_160_TEST,unload-tab,$(UNLOAD_TAB)))
 $(eval $(call DIA_160_TEST,peek-animation,$(PEEK_ANIMATION)))
 $(eval $(call DIA_160_TEST,peek-native-chat,$(S_HOOK) $(S_VIEWS)))
 $(eval $(call DIA_160_TEST,peek-native-preload,$(PEEK_NATIVE_PRELOAD)))
+$(eval $(call DIA_160_TEST,peek-drag-links,$(S_HOOK) $(S_VIEWS)))
 $(eval $(call DIA_160_CHECK,peek-animation,com.diapatches.peek-animation.%s,))
 $(eval $(call DIA_160_CHECK,peek-native-chat,com.diapatches.peek-native-chat-test-dia160,DIATWEAKS_DOMAIN=com.diapatches.peek-native-chat-test-dia160))
 $(eval $(call DIA_160_CHECK,peek-native-preload,com.diapatches.peek-native-preload-test-dia160,DIATWEAKS_DOMAIN=com.diapatches.peek-native-preload-test-dia160))
+$(eval $(call DIA_160_CHECK,peek-drag-links,com.diapatches.peek-drag-links.%s,))
 
 # Dia 1.61 made four Peek host view ivars lazy and renamed expanded to isExpanded.
 define DIA_161_TEST
@@ -512,9 +523,11 @@ endef
 $(eval $(call DIA_161_TEST,peek-animation,$(PEEK_ANIMATION)))
 $(eval $(call DIA_161_TEST,peek-native-chat,$(S_HOOK) $(S_VIEWS)))
 $(eval $(call DIA_161_TEST,peek-native-preload,$(PEEK_NATIVE_PRELOAD)))
+$(eval $(call DIA_161_TEST,peek-drag-links,$(S_HOOK) $(S_VIEWS)))
 $(eval $(call DIA_161_CHECK,peek-animation,com.diapatches.peek-animation.%s,))
 $(eval $(call DIA_161_CHECK,peek-native-chat,com.diapatches.peek-native-chat-test-dia161,DIATWEAKS_DOMAIN=com.diapatches.peek-native-chat-test-dia161))
 $(eval $(call DIA_161_CHECK,peek-native-preload,com.diapatches.peek-native-preload-test-dia161,DIATWEAKS_DOMAIN=com.diapatches.peek-native-preload-test-dia161))
+$(eval $(call DIA_161_CHECK,peek-drag-links,com.diapatches.peek-drag-links.%s,))
 
 PROFILE_EMOJI := $(call OBJSAN,src/dylib/Patches/ProfileEmoji/ProfileEmoji.m) $(S_HOOK) $(S_VIEWS)
 
@@ -600,7 +613,7 @@ COMBINATORIAL := $(S_HOOK) $(S_VIEWS) $(S_APP) $(S_MESSAGES) $(S_BARTABS) \
 	src/dylib/Patches/HideTrafficLights/HideTrafficLights.m src/dylib/Patches/WindowControlsInSidebar/CornerGap.m src/dylib/Patches/WindowControlsInSidebar/WindowControlsInSidebar.m \
 	src/dylib/Patches/HideSidebarButton/HideSidebarButton.m \
 	src/dylib/Patches/CompactSidebarHeader/CompactSidebarHeader.m \
-	src/dylib/Patches/WindowCorners/WindowCorners.m \
+	src/dylib/Patches/WindowCorners/WindowCorners.m src/dylib/Patches/KeepFullScreenPreview/KeepFullScreenPreview.m \
 	$(wildcard src/dylib/Patches/EdgeToEdge/*.m) \
 	$(wildcard src/dylib/Patches/ProfileColorPicker/*.m) \
 	tweaks/PrivateWindowTheme/PrivateWindowTheme.m \
@@ -617,6 +630,7 @@ COMBINATORIAL := $(S_HOOK) $(S_VIEWS) $(S_APP) $(S_MESSAGES) $(S_BARTABS) \
 	$(wildcard src/dylib/Patches/PeekAnimation/*.m) src/dylib/Patches/PeekChat/PeekChat.m \
 	src/dylib/Patches/PeekPreload/PeekPreload.m \
 	src/dylib/Patches/PeekURLBar/PeekURLBar.m \
+	src/dylib/Patches/PeekDragLinks/PeekDragLinks.m \
 	$(LAUNCH_FLAGS) src/dylib/Patches/SplitClientHello/SplitClientHello.m \
 	src/dylib/Patches/SplitClientHello/Split.m src/dylib/Patches/SplitClientHello/Write.m src/dylib/Patches/SplitClientHello/Send.m \
 	$(LOCAL_CORE))

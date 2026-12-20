@@ -629,6 +629,19 @@ int main(void) {
             DPPeekSourcePage = source;
         }
 
+        {
+            ArcWebContents *native = DPPeekMakeNativePage(gWindow, source, urlB);
+            CHECK(native != nil && [native.url isEqual:urlB] && native.attachedHost == nil, "DPPeekMakeNativePage creates and loads an unattached page from the source's factory");
+            CHECK(objc_getAssociatedObject(native, NSSelectorFromString(@"dp_nonTabWebContents")) == nil, "DPPeekMakeNativePage leaves the page marked as a tab page for Dia");
+            CHECK([DPPeekKnownWebContents() containsObject:native], "DPPeekMakeNativePage tracks the new page in DPPeekKnownWebContents");
+
+            DPTopBandDelegate *diaSubscriber = [DPTopBandDelegate new];
+            DPTestColor *sampledColor = [DPTestColor new];
+            [(DPPeekTopBandCatcher *)native.topBandDelegate webContents:native didSampleTopBandColor:sampledColor shouldCrossfade:YES];
+            [native setTopBandColorDelegate:diaSubscriber];
+            CHECK(diaSubscriber.colours == 1 && diaSubscriber.color == sampledColor, "DPPeekMakeNativePage's page hands Dia's subscriber the colour sampled before it subscribed");
+        }
+
         Class delegateClass = objc_getClass(DPDiaWebContent);
         CHECK(DPIsHooked(delegateClass, @selector(webContents:didCreateNewWebContent:targetURL:disposition:), (IMP)DPPreload_didCreate),
               "Dia's new-page hook keeps the tweak outermost, so it sees a warm page first");
