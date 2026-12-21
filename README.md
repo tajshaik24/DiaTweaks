@@ -6,7 +6,14 @@
 
 <p align="center">Small tweaks for <a href="https://www.diabrowser.com">Dia</a> that stay in place when Dia updates, now with the full uBlock Origin.</p>
 
-<p align="center"><a href="https://github.com/tajshaik24/DiaTweaks/wiki"><b>Wiki</b></a> · <a href="https://github.com/tajshaik24/DiaTweaks/releases/latest"><b>Latest release</b></a> · <a href="https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original"><b>How this fork differs</b></a></p>
+<p align="center"><a href="https://tajshaik24.github.io/DiaTweaks/"><b>Website</b></a> · <a href="https://github.com/tajshaik24/DiaTweaks/wiki"><b>Wiki</b></a> · <a href="https://github.com/tajshaik24/DiaTweaks/releases/latest"><b>Latest release</b></a> · <a href="https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original"><b>How this fork differs</b></a></p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.webp">
+    <img src="docs/demo-light.webp" width="780" alt="Four tweaks switched on in Dia's Settings: Hide Chat Button takes the Chat button out of the toolbar, Edge-to-Edge Web Pages lets the page fill the window, Compact Tab Rows makes sidebar rows shorter, and uBlock Origin asks to relaunch Dia, then the page's ads are gone">
+  </picture>
+</p>
 
 DiaTweaks keeps an untouched copy of Dia and runs a second copy with a small add-on that changes parts of Dia while it runs:
 
