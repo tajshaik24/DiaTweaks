@@ -138,6 +138,13 @@ static NSHashTable<NSWindow *> *gLittleDiaWindows;
 static NSMutableArray<NSURL *> *gLittleDiaOpenedLinks;
 BOOL DPLittleDiaReady(void) { return YES; }
 void DPOpenLinkInLittleDia(NSURL *url) { if (url) [gLittleDiaOpenedLinks addObject:url]; }
+void DPOpenLinkInLittleDiaFrom(NSURL *url, NSDictionary *noted) { DPOpenLinkInLittleDia(url); }
+NSDictionary *DPNoteStackForLink(void) { return @{ @"stack" : @[], @"source" : @0 }; }
+void DPLinkArrived(void) {}
+void DPRestoreStack(NSWindow *little, NSDictionary *noted) {}
+void DPReturnToSource(pid_t pid, NSWindow *little, NSArray<NSDictionary *> *stack) {}
+NSArray<NSDictionary *> *DPWindowStack(void) { return @[]; }
+BOOL DPHideAgain(void) { return NO; }
 BOOL DPIsLittleDiaWindow(NSWindow *window) { return window && [gLittleDiaWindows containsObject:window]; }
 
 // CommandBar spare/swap stubs (CommandBar.m + AutoPip.m + HideTabLayout.m + HideTabParked.m + Tabs.m are real)

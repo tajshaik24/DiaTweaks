@@ -143,8 +143,12 @@ static void DPAppDelegate_openURLs(id self, SEL _cmd, NSApplication *app, NSArra
     }
 }
 
+void DPOpenLinkInLittleDiaFrom(NSURL *url, NSDictionary *noted) {
+    DPOpenInLittleDia(url, noted ?: DPNoteStackForLink(), ^{ DPBringBackPutAway(nil); NSBeep(); }, nil);
+}
+
 void DPOpenLinkInLittleDia(NSURL *url) {
-    DPOpenInLittleDia(url, DPNoteStackForLink(), ^{ NSBeep(); }, nil);
+    DPOpenLinkInLittleDiaFrom(url, nil);
 }
 
 // Handed back to Dia as a link from Dia itself, which DPIsFromSelf leaves to open as a tab.

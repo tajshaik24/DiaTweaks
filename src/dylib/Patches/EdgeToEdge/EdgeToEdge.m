@@ -183,7 +183,13 @@ void DPSyncCornerRadius(NSView *container) {
     if (!active && !DPGet(owner, &DPRadiusKey)) return;
     NSValue *requested = DPRequestedFrame(container);
     if (!requested) {
-        if (DPWindowCorners.on && !DPEdgeToEdge.on && DPEdgeToEdge.progress <= 0) DPSetCornerRadius(container, 0, NO);
+        if (!DPWindowCorners.on) return;
+        CGFloat closed = 0;
+        if (active && container.superview && !DPChatCard(container)) {
+            NSEdgeInsets gaps = DPGaps(container.superview, container.frame);
+            if (fabs(gaps.right) <= 0.5 && fabs(gaps.bottom) <= 0.5) closed = DPEdgeToEdgeAmount(container);
+        }
+        DPSetCornerRadius(container, closed, NO);
         return;
     }
     CGFloat amount = active ? DPEdgeToEdgeAmount(container) : 0;
@@ -407,7 +413,7 @@ static NSString *DPVerifyEdgeToEdge(DPPatch *patch) {
         // A Dia 1.62 split clips each pane on its own, so the page's two outer edges can be different layers.
         CALayer *left = nil, *right = nil;
         DPEdgeClips(container, &left, &right);
-        BOOL square = patch->on && DPFullScreen(container);
+        BOOL square = (patch->on && DPFullScreen(container)) || (DPWindowCorners.on && right && right.cornerRadius < 0.5);
         if (left && right && (DPCornersRound(right, YES) == square || (!DPSidebarPage(container) && DPCornersRound(left, NO) == square)))
             return square ? @"corners stay round in full screen" : @"corners are square out of full screen";
         if (!patch->on || DPEdgeToEdgeAmount(subject) == 0 || DPChatCard(subject)) {

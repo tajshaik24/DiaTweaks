@@ -76,7 +76,7 @@ build/objsan-tweaks/%.o: tweaks/%.m
 -include $(DYLIB_OBJS:.o=.d) $(wildcard build/*.d build/objsan/*.d build/objsan/*/*.d build/objsan/*/*/*.d build/obj-tweaks/*/*.d build/objsan-tweaks/*/*.d)
 
 build/DiaPatches.dylib: $(DYLIB_OBJS) build/DiaPatchesSwift.o $(HEADERS_BIN) $(wildcard $(PASSKEYS)/*) | build
-	clang $(CFLAGS) -Isrc/dylib -dynamiclib $(EXTENSION) -Wl,-sectcreate,__TEXT,__dp_headers,$(HEADERS_BIN) -framework AppKit -framework QuartzCore -framework Metal -framework AVFoundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers \
+	clang $(CFLAGS) -Isrc/dylib -dynamiclib $(EXTENSION) -Wl,-sectcreate,__TEXT,__dp_headers,$(HEADERS_BIN) -framework AppKit -framework Carbon -framework QuartzCore -framework Metal -framework AVFoundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers \
 		-L$(SWIFT_LIB) -Wl,-rpath,/usr/lib/swift $(FOUNDATION_MODELS) -o $@ $(filter %.o,$^)
 
 # With DIAPATCH_MANIFEST set, the dylib writes the patch list and exits as it loads, so diapatch never runs.
@@ -171,7 +171,7 @@ build/runtime-guards: tests/runtime-guards.m src/dylib/StdPatch/Patch.m src/dyli
 
 TIDY := $(call OBJSAN,src/dylib/Patches/TidyTabs/Tabs.m) $(S_BARTABS) $(S_MESSAGES)
 
-build/tidy-tabs: tests/tidy-tabs.m $(TIDY) $(wildcard src/dylib/Patches/TidyTabs/*.[hm] src/dylib/Patches/NewTabNextToCurrent/*.m src/dylib/Patches/CommandBar/*.h src/dylib/StdPatch/*.[hm]) | build
+build/tidy-tabs: tests/tidy-tabs.m tests/runloop.h $(TIDY) $(wildcard src/dylib/Patches/TidyTabs/*.[hm] src/dylib/Patches/NewTabNextToCurrent/*.m src/dylib/Patches/CommandBar/*.h src/dylib/StdPatch/*.[hm]) | build
 	clang $(CFLAGS) $(SANITIZE) -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/tidy-tabs.m $(TIDY)
 
 build/drag-offset: tests/drag-offset.m src/dylib/Patches/CompactTabRows/CompactTabRows.m $(O_HOOK) $(O_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
@@ -187,7 +187,7 @@ build/little-dia-profile: tests/little-dia-profile.m src/dylib/Patches/LittleDia
 	clang $(CFLAGS) -Isrc/dylib -framework AppKit -o $@ $<
 
 build/little-dia-launcher: tests/little-dia-launcher.m tests/runloop.h src/dylib/Patches/LittleDia/Launcher.m src/dylib/Patches/LittleDia/NewWindow.m src/dylib/Patches/LittleDia/LittleDia.h $(wildcard src/dylib/StdPatch/*.h) | build
-	clang $(CFLAGS) -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/little-dia-launcher.m
+	clang $(CFLAGS) -Isrc/dylib -framework AppKit -framework Carbon -framework QuartzCore -o $@ tests/little-dia-launcher.m
 
 build/tracking: tests/tracking.m tests/runloop.h src/dylib/Commands/GroupTabs/Tracking.m $(O_MESSAGES) $(O_HOOK) $(O_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
 	clang $(CFLAGS) -Isrc/dylib -framework AppKit -o $@ tests/tracking.m $(O_HOOK) $(O_VIEWS) $(O_MESSAGES)
@@ -424,7 +424,7 @@ build/hide-toolbar-focus-bookmarks: tests/hide-toolbar-focus-bookmarks.m $(HIDE_
 	clang $(CFLAGS) -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/hide-toolbar-focus-bookmarks.m $(O_HOOK) $(O_VIEWS)
 
 WINDOW_PATCHES := $(call OBJSAN,src/dylib/Patches/WindowCorners/WindowCorners.m src/dylib/Patches/WindowMaterial/WindowMaterial.m tweaks/PrivateWindowTheme/PrivateWindowTheme.m src/dylib/Patches/HideTrafficLights/HideTrafficLights.m src/dylib/Patches/WindowControlsInSidebar/CornerGap.m src/dylib/Patches/WindowControlsInSidebar/WindowControlsInSidebar.m src/dylib/Patches/HideSidebarButton/HideSidebarButton.m src/dylib/Patches/CompactCommandBar/CompactCommandBar.m src/dylib/Patches/CompactCommandBar/Layout.m src/dylib/Patches/CompactCommandBar/NewTab.m src/dylib/Patches/CommandBar/HideTabParked.m src/dylib/Patches/CommandBar/HideTabLayout.m)
-build/window-patches: tests/window-patches.m $(WINDOW_PATCHES) src/dylib/Patches/DragWindowFromPage/DragWindowFromPage.m $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h src/dylib/Patches/CompactCommandBar/*.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/EdgeToEdge/EdgeToEdge.h) | build
+build/window-patches: tests/window-patches.m tests/runloop.h $(WINDOW_PATCHES) src/dylib/Patches/DragWindowFromPage/DragWindowFromPage.m $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h src/dylib/Patches/CompactCommandBar/*.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/EdgeToEdge/EdgeToEdge.h) | build
 	clang $(CFLAGS) $(SANITIZE) -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/window-patches.m $(WINDOW_PATCHES) $(S_HOOK) $(S_VIEWS)
 
 build/zoom-on-double-click: tests/zoom-on-double-click.m src/dylib/Patches/ZoomOnDoubleClick/ZoomOnDoubleClick.m $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
@@ -653,7 +653,7 @@ build/settings-sidebar-fallback: tests/settings-sidebar-fallback.m build/DiaPatc
 check-settings-sidebar-fallback: build/settings-sidebar-fallback
 	home="$$(mktemp -d /tmp/dp-sidebar-fallback.XXXXXX)"; domain="$$home/com.diapatches"; \
 	trap 's=$$?; defaults delete "$$domain" 2>/dev/null; rm -rf "$$home"; exit $$s' EXIT; \
-	DIAPATCH_HOME="$$home" DIATWEAKS_DOMAIN="$$domain" build/settings-sidebar-fallback --type=renderer
+	DIAPATCH_HOME="$$home" DIATWEAKS_DOMAIN="$$domain" build/settings-sidebar-fallback --type=renderer && DIAPATCH_HOME="$$home" DIATWEAKS_DOMAIN="$$domain" build/settings-sidebar-fallback --type=renderer --dia-1-63
 
 check: check-settings-sidebar-fallback
 .PHONY: check-settings-sidebar-fallback

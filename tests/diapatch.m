@@ -747,6 +747,44 @@ static void testQuarantine(NSString *dir) {
     gApp = oldApp;
 }
 
+static void testPurgeRemovesCachesAndPreservesUserLocalTweaks(NSString *dir) {
+    void (^touch)(NSString *) = ^(NSString *path) {
+        makeDir(path.stringByDeletingLastPathComponent);
+        [@"x" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    };
+    NSString *oldHome = gHome, *oldCache = gCache;
+
+    gHome = [dir stringByAppendingPathComponent:@"purge-home"];
+    gCache = [dir stringByAppendingPathComponent:@"purge-cache"];
+    setenv("DIATWEAKS_LINK_DIR", [dir stringByAppendingPathComponent:@"purge-links"].fileSystemRepresentation, 1);
+
+    for (NSString *rel in @[ @DYLIB, @"local-state.json", @".cache/local/catalog.json", @".update-123/tmp", @"little-dia-abc/manifest.json" ])
+        touch(inHome(rel));
+    for (NSString *rel in @[ @"feed.plist", @"tweaks.plist", @"local/catalog.json", @"local/Foo.dylib", @"previews/a.mp4", @"download/x", @"release/y" ])
+        touch([gCache stringByAppendingPathComponent:rel]);
+
+    expect(purge(), @"purge succeeds when no user local tweaks exist");
+    expect(!exists(gCache), @"purge removes DiaPatches cache directory completely");
+    expect(!exists(gHome), @"purge removes DiaPatches home directory when no user local tweaks exist");
+
+    gHome = [dir stringByAppendingPathComponent:@"purge-home-local"];
+    gCache = [dir stringByAppendingPathComponent:@"purge-cache-local"];
+    touch(inHome(@"local/MyTweak.m"));
+    touch(inHome(@"local-state.json"));
+    for (NSString *rel in @[ @"feed.plist", @"tweaks.plist", @"local/MyTweak.dylib" ])
+        touch([gCache stringByAppendingPathComponent:rel]);
+
+    expect(purge(), @"purge succeeds when user local tweaks exist");
+    expect(!exists(gCache), @"purge removes DiaPatches cache directory even when user local tweaks exist");
+    expect(!exists(inHome(@"local-state.json")), @"purge removes generated local-state.json");
+    expect(exists(inHome(@"local/MyTweak.m")), @"purge preserves user local tweaks");
+
+    unsetenv("DIATWEAKS_LINK_DIR");
+    setenv("DIAPATCH_HOME", dir.fileSystemRepresentation, 1);
+    gHome = oldHome;
+    gCache = oldCache;
+}
+
 int main(void) {
     @autoreleasepool {
         gCommand = "test";
@@ -774,6 +812,7 @@ int main(void) {
         testRememberedDia(dir);
         testRegistersAfterSwap(dir);
         testQuarantine(dir);
+        testPurgeRemovesCachesAndPreservesUserLocalTweaks(dir);
         removeTree(dir);
     }
     if (!gFailures) puts("all diapatch checks passed");

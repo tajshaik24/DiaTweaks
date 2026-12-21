@@ -45,9 +45,11 @@ static BOOL DPShowsNewTab(NSView *pane) {
     return NO;
 }
 
-// Only the sidebar layout has a footer, even with the sidebar hidden.
+// Only the sidebar layout has a sidebar header or footer, even with the sidebar hidden.
 BOOL DPTabsAtTop(NSWindow *window) {
-    return window && !DPFindView(window.contentView, ^BOOL(NSView *view) { return DPIsKind(view, DPDiaSidebarFooter); });
+    return window && !DPFindView(window.contentView, ^BOOL(NSView *view) {
+               return DPIsKind(view, DPDiaSidebarHeader) || DPIsKind(view, DPDiaSidebarFooter);
+           });
 }
 
 NSView *DPToolbarCorner(NSWindow *window) {
