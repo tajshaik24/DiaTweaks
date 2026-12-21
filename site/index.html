@@ -165,6 +165,9 @@ header.top .wrap { display: flex; align-items: center; justify-content: space-be
 .steps { list-style: none; margin: 20px auto 0; padding: 0; max-width: 980px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .steps li { border-top: 2px solid var(--line); padding-top: 8px; font-size: 14px; color: var(--text-2); line-height: 1.35; }
 .steps li.on { border-top-color: var(--accent); color: var(--text); }
+.steps button { all: unset; display: block; width: 100%; cursor: pointer; }
+.steps li:hover { color: var(--text); }
+.steps button:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 4px; border-radius: 4px; }
 
 section { padding: 56px 0; }
 section.alt { background: var(--bg-alt); }
@@ -264,10 +267,10 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
     </div>
   </div>
   <ol class="steps" id="steps">
-    <li>Hide Chat Button takes the Chat button out of the toolbar.</li>
-    <li>Edge-to-Edge Web Pages lets the page fill the window.</li>
-    <li>Compact Tab Rows makes sidebar rows shorter.</li>
-    <li>uBlock Origin asks to relaunch Dia, then blocks the page's ads.</li>
+    <li><button type="button">Hide Chat Button takes the Chat button out of the toolbar.</button></li>
+    <li><button type="button">Edge-to-Edge Web Pages lets the page fill the window.</button></li>
+    <li><button type="button">Compact Tab Rows makes sidebar rows shorter.</button></li>
+    <li><button type="button">uBlock Origin asks to relaunch Dia, then blocks the page's ads.</button></li>
   </ol>
 </div>
 
@@ -458,7 +461,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
     var l = KF[KF.length - 1]; return [l[1], l[2]];
   }
 
-  var stepEls = document.querySelectorAll("#steps li"), cur = 0;
+  var stepEls = document.querySelectorAll("#steps li"), cur = 0, picked = false;
   function render(t) {
     cur = t;
     var fade = reduce ? 1 : Math.min(clamp(t / 350, 0, 1), clamp((LOOP - t) / 350, 0, 1));
@@ -506,17 +509,28 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
     cursor.style.opacity = reduce ? 0 : 1;
 
     var s = t < CLICK[1] - 800 ? 0 : t < CLICK[2] - 800 ? 1 : t < CLICK[3] - 800 ? 2 : 3;
-    for (var j = 0; j < stepEls.length; j++) stepEls[j].className = (!reduce && j === s) ? "on" : "";
+    for (var j = 0; j < stepEls.length; j++) stepEls[j].className = ((!reduce || picked) && j === s) ? "on" : "";
   }
 
-  var raf = 0, start = 0, visible = true;
+  var raf = 0, start = 0, visible = true, seek = 0;
   function frame(now) {
-    if (!start) start = now;
+    if (!start) { start = now - seek; seek = 0; }
     render((now - start) % LOOP);
     raf = requestAnimationFrame(frame);
   }
   function play() { if (!raf && !reduce && visible && !document.hidden) { start = 0; raf = requestAnimationFrame(frame); } }
   function pause() { if (raf) { cancelAnimationFrame(raf); raf = 0; } }
+  // Clicking a caption jumps to its step; with Reduce Motion it shows how that step ends.
+  var STEP_T = [400, CLICK[1] - 800, CLICK[2] - 800, CLICK[3] - 800];
+  var STEP_DONE = [CLICK[1] - 900, CLICK[2] - 900, CLICK[3] - 900, END];
+  [].forEach.call(stepEls, function (li, i) {
+    li.querySelector("button").addEventListener("click", function () {
+      picked = true;
+      if (raf) start = performance.now() - STEP_T[i];
+      else if (reduce || !visible) render(STEP_DONE[i]);
+      else { seek = STEP_T[i]; play(); }
+    });
+  });
   window.addEventListener("resize", layout);
   layout();
   if (reduce) { render(END); return; }
