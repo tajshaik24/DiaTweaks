@@ -2,8 +2,8 @@
 #import <CommonCrypto/CommonDigest.h>
 
 // The uBlock Origin release this installs, checked against its digest before it's used.
-static NSString *const kVersion = @"1.77.4";
-static NSString *const kSHA256 = @"fe5c6ed9c6edfaf0dce1cff875b2629f647be40b8ac571c1a5f8fece8d22e5c4";
+static NSString *const kVersion = @"1.78.0";
+static NSString *const kSHA256 = @"7f2eed1dd9ad6e8d50b7dedfd483c476afa4ae7284cf1dac00472f6460eeb50e";
 // Gives the unpacked extension a fixed ID (fhlpapgmjejklmhcgeafaeilmmhdcack), so its settings survive a reinstall.
 static NSString *const kKey =
     @"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2/FjCXA/1Iggq3f5NWAsmu05dDM7JToqKPeoxDIMQcUFvIXPi4Ni0atQOVoybNtwVOvZ06qEW/TeDFr1qCkbmrBHXXmPJM7X5bEZnwaQfv3KWi+"
