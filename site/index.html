@@ -76,10 +76,15 @@ a { color: var(--accent-text); }
 .narrow { max-width: 720px; }
 code, pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-header.top { padding: 18px 0; }
-header.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; color: var(--text); text-decoration: none; }
-.brand img { width: 32px; height: 32px; }
+header.top { position: sticky; top: 0; z-index: 30; background: var(--bg); border-bottom: 1px solid var(--line); }
+header.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 48px; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; color: var(--text); text-decoration: none; }
+.brand img { width: 22px; height: 22px; }
+.links { display: flex; align-items: center; gap: 22px; font-size: 13px; }
+.links a { color: var(--text-2); text-decoration: none; }
+.links a:hover { color: var(--text); }
+.links a.btn { color: var(--on-accent); font-size: 13px; padding: 4px 12px; }
+section { scroll-margin-top: 48px; }
 .btn {
   display: inline-block; background: var(--accent); color: var(--on-accent); text-decoration: none; border: 0; cursor: pointer;
   font: inherit; font-weight: 600; font-size: 17px; padding: 11px 22px; border-radius: 10px;
@@ -88,8 +93,8 @@ header.top .wrap { display: flex; align-items: center; justify-content: space-be
 .btn:focus-visible, a:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
 .btn.small { font-size: 15px; padding: 7px 14px; border-radius: 8px; }
 
-.hero { padding-top: 40px; padding-bottom: 40px; text-align: center; }
-.hero .logo { display: block; width: 128px; height: 128px; margin: 0 auto 20px; }
+.hero { padding-top: 56px; padding-bottom: 40px; text-align: center; }
+.hero .logo { display: block; width: 112px; height: 112px; margin: 0 auto 20px; filter: drop-shadow(0 10px 24px rgba(0,0,0,.18)); }
 .hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; letter-spacing: -0.02em; margin: 0 auto 16px; max-width: 18ch; font-weight: 700; }
 .hero p.lead { font-size: clamp(18px, 2.4vw, 21px); color: var(--text-2); margin: 0 auto 28px; max-width: 34em; }
 .hero .meta { margin: 14px 0 0; font-size: 14px; color: var(--text-2); }
@@ -204,20 +209,27 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
   .hero .logo { width: 96px; height: 96px; margin-bottom: 16px; }
   .command { flex-direction: column; }
   .command code { white-space: normal; overflow-wrap: anywhere; }
+  .links .hide-sm { display: none; }
 }
 </style>
 </head>
 <body>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#"><img src="icon.png" alt="" width="32" height="32">DiaTweaks</a>
-    <a class="btn small" href="#install">Install</a>
+    <a class="brand" href="#"><img src="icon.png" alt="" width="22" height="22">DiaTweaks</a>
+    <nav class="links">
+      <a class="hide-sm" href="#features">Features</a>
+      <a class="hide-sm" href="#tweaks">Tweaks</a>
+      <a class="hide-sm" href="#updates">Updates</a>
+      <a class="hide-sm" href="https://github.com/tajshaik24/DiaTweaks">GitHub</a>
+      <a class="btn small" href="#install">Install</a>
+    </nav>
   </div>
 </header>
 
 <main>
 <div class="wrap hero">
-  <img class="logo" src="icon.png" alt="" width="128" height="128">
+  <img class="logo" src="icon.png" alt="" width="112" height="112">
   <h1>Over 110 tweaks for the Dia browser</h1>
   <p class="lead">Hide what you don't use, change how Dia looks, or add what it doesn't do. Each tweak has a switch in Dia's own Settings, and your tweaks stay in place when Dia updates. This version adds the full uBlock Origin.</p>
   <div class="command">
@@ -277,7 +289,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
   </ol>
 </div>
 
-<section class="alt">
+<section id="features" class="alt">
   <div class="wrap">
     <h2 class="sh">What it does</h2>
     <ul class="feat">
@@ -291,7 +303,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
   </div>
 </section>
 
-<section>
+<section id="tweaks">
   <div class="wrap">
     <h2 class="sh">Tweaks for every part of Dia</h2>
     <dl class="sections">
@@ -334,7 +346,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
   </div>
 </section>
 
-<section>
+<section id="updates">
   <div class="wrap narrow">
     <h2 class="sh">Updates</h2>
     <p class="body-text">Dia's own updater is off, so DiaTweaks can patch each new Dia. Open Dia › Settings › Home › Software Update to check for a new Dia and a new DiaTweaks, download either one, and relaunch Dia to install it. Under Automatic Updates, choose for each whether to check, download or install when you quit Dia.</p>
