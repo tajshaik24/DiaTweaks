@@ -3,144 +3,496 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DiaTweaks: small tweaks for Dia</title>
-<meta name="description" content="Small tweaks for Dia that stay in place when Dia updates, now with the full uBlock Origin.">
+<title>DiaTweaks – over 110 tweaks for the Dia browser</title>
+<meta name="description" content="Over 110 tweaks for the Dia browser, switched on and off in Dia's own Settings. They stay in place when Dia updates, and this version adds the full uBlock Origin.">
 <link rel="icon" href="icon.png">
 <style>
 :root {
   color-scheme: light dark;
-  --bg: #ffffff; --fg: #1d1d1f; --muted: #5f6368; --line: #d9dbe0; --box: #f3f4f6;
-  --accent: #0066d6; --on-accent: #ffffff;
+  --bg: #ffffff;
+  --bg-alt: #f5f5f7;
+  --text: #1d1d1f;
+  --text-2: #6e6e73;
+  --line: #d2d2d7;
+  --box: #f5f5f7;
+  --accent: #0a6fd8;
+  --accent-text: #0a6fd8;
+  --on-accent: #ffffff;
+  --win: #ffffff;
+  --win-side: #ececec;
+  --win-line: #d9d9d9;
+  --win-text: #1d1d1f;
+  --win-text-2: #6e6e73;
+  --group: #f5f5f5;
+  --dia-frame: #e9e8ee;
+  --dia-row: rgba(0,0,0,.06);
+  --dia-sel: #ffffff;
+  --page: #ffffff;
+  --page-ink: #d6d6db;
+  --page-ink-2: #e7e7ea;
+  --page-art: #dfe6f3;
+  --switch-off: #d9d9de;
+  --shadow: 0 18px 50px rgba(0,0,0,.18), 0 0 0 .5px rgba(0,0,0,.25);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161618; --fg: #f2f2f4; --muted: #a0a4ab; --line: #34363b; --box: #222326; --accent: #4da3ff; --on-accent: #06182e; }
+  :root {
+    --bg: #000000;
+    --bg-alt: #161618;
+    --text: #f5f5f7;
+    --text-2: #a1a1a6;
+    --line: #38383a;
+    --box: #1c1c1e;
+    --accent-text: #5aaaff;
+    --win: #1e1e20;
+    --win-side: #2a2a2c;
+    --win-line: #3a3a3c;
+    --win-text: #f5f5f7;
+    --win-text-2: #98989d;
+    --group: #2a2a2c;
+    --dia-frame: #1f1f23;
+    --dia-row: rgba(255,255,255,.06);
+    --dia-sel: #37373c;
+    --page: #2b2b2f;
+    --page-ink: #4a4a50;
+    --page-ink-2: #3c3c42;
+    --page-art: #34405a;
+    --switch-off: #48484d;
+    --shadow: 0 18px 50px rgba(0,0,0,.6), 0 0 0 .5px rgba(255,255,255,.18);
+  }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
-main { max-width: 680px; margin: 0 auto; padding: 36px 24px 24px; }
-a { color: var(--accent); }
-header { display: flex; gap: 20px; align-items: flex-start; }
-header img { width: 80px; height: 80px; flex: none; margin-top: -2px; }
-h1 { margin: 0; font-size: 30px; line-height: 1.15; }
-.tagline { margin: 4px 0 0; color: var(--muted); }
-.install { margin-top: 28px; }
-.command { display: flex; gap: 8px; align-items: stretch; }
-code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.command code { flex: 1; min-width: 0; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 11px 14px; overflow-x: auto; white-space: nowrap; user-select: all; }
-button { font: inherit; font-weight: 600; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 8px; padding: 0 18px; min-width: 84px; cursor: pointer; }
-button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.install p { margin: 8px 0 0; }
-h2 { margin: 0 0 6px; font-size: 15px; }
-.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 28px; }
-ol, ul { margin: 0; padding-left: 20px; }
-li + li { margin-top: 3px; }
-details { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 12px; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent-text); }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+.narrow { max-width: 720px; }
+code, pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+header.top { padding: 18px 0; }
+header.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; color: var(--text); text-decoration: none; }
+.brand img { width: 32px; height: 32px; }
+.btn {
+  display: inline-block; background: var(--accent); color: var(--on-accent); text-decoration: none; border: 0; cursor: pointer;
+  font: inherit; font-weight: 600; font-size: 17px; padding: 11px 22px; border-radius: 10px;
+}
+.btn:hover { filter: brightness(1.08); }
+.btn:focus-visible, a:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.btn.small { font-size: 15px; padding: 7px 14px; border-radius: 8px; }
+
+.hero { padding-top: 56px; padding-bottom: 40px; text-align: center; }
+.hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; letter-spacing: -0.02em; margin: 0 auto 16px; max-width: 18ch; font-weight: 700; }
+.hero p.lead { font-size: clamp(18px, 2.4vw, 21px); color: var(--text-2); margin: 0 auto 28px; max-width: 34em; }
+.hero .meta { margin: 14px 0 0; font-size: 14px; color: var(--text-2); }
+
+.command { display: flex; gap: 8px; align-items: stretch; max-width: 720px; margin: 0 auto; text-align: left; }
+.command code { flex: 1; min-width: 0; background: var(--box); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; overflow-x: auto; white-space: nowrap; user-select: all; -webkit-user-select: all; }
+.command .btn { min-width: 92px; }
+
+/* Demo */
+.demo { padding-top: 8px; padding-bottom: 24px; }
+.stage { position: relative; width: 100%; max-width: 980px; margin: 0 auto; height: 470px; }
+.scene { position: absolute; left: 0; top: 0; width: 980px; height: 470px; transform-origin: 0 0; user-select: none; -webkit-user-select: none; }
+.win {
+  position: absolute; top: 10px; background: var(--win); color: var(--win-text); border-radius: 12px; box-shadow: var(--shadow);
+  overflow: hidden; font-size: 13px; line-height: 1.35;
+}
+.lights { display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+
+/* Dia's window */
+#dia { left: 0; width: 580px; height: 450px; background: var(--dia-frame); display: flex; }
+.dside { width: 176px; flex: none; padding: 14px 10px 10px; display: flex; flex-direction: column; gap: 10px; }
+.pins { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pins span { height: 36px; border-radius: 8px; background: var(--dia-row); }
+.tabs { display: flex; flex-direction: column; gap: 2px; }
+.tab { display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 8px; overflow: hidden; }
+.tab.sel { background: var(--dia-sel); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.tab .fav { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.tab .ttl { height: 7px; border-radius: 4px; background: var(--page-ink); }
+.dmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tool { height: 44px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 10px 0 6px; color: var(--win-text-2); }
+.tool svg { width: 16px; height: 16px; flex: none; }
+.tool .url { flex: 1; color: var(--win-text); font-weight: 500; }
+.chat { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--dia-row); color: var(--win-text); font-weight: 500; overflow: hidden; white-space: nowrap; }
+.chat svg { width: 13px; height: 13px; }
+.pagewrap { flex: 1; min-height: 0; }
+.page { height: 100%; background: var(--page); padding: 26px 30px; overflow: hidden; box-shadow: 0 0 0 .5px rgba(0,0,0,.12); }
+.page b { display: block; height: 16px; width: 62%; border-radius: 5px; background: var(--page-ink); margin-bottom: 16px; }
+.page i { display: block; height: 8px; border-radius: 4px; background: var(--page-ink-2); margin-bottom: 9px; }
+.page .art { height: 120px; border-radius: 8px; background: var(--page-art); margin: 16px 0; }
+
+/* Settings window */
+#settings { left: 600px; width: 380px; height: 450px; display: flex; flex-direction: column; }
+.stitle { height: 44px; flex: none; display: flex; align-items: center; padding: 0 14px; gap: 14px; border-bottom: 1px solid var(--win-line); }
+.stitle b { font-size: 13px; font-weight: 600; }
+.sbody { flex: 1; display: flex; min-height: 0; }
+.slist { width: 100px; flex: none; background: var(--win-side); border-right: 1px solid var(--win-line); padding: 8px 6px; }
+.slist div { padding: 4px 8px; border-radius: 6px; color: var(--win-text); }
+.slist hr { border: 0; border-top: 1px solid var(--win-line); margin: 6px 4px; }
+.slist div.sel { background: var(--accent); color: #fff; }
+.spane { flex: 1; min-width: 0; padding: 12px 14px; }
+.spane h5 { margin: 12px 0 5px 4px; font-size: 11px; font-weight: 600; color: var(--win-text-2); }
+.spane h5:first-child { margin-top: 0; }
+.grp { background: var(--group); border-radius: 8px; padding: 2px 10px; }
+.trow { display: flex; align-items: center; gap: 8px; padding: 7px 0; }
+.trow + .trow { border-top: 1px solid var(--win-line); }
+.trow img { width: 20px; height: 20px; flex: none; }
+.trow span { flex: 1; min-width: 0; }
+.trow.dim span { color: var(--win-text-2); }
+.sw { position: relative; width: 30px; height: 18px; flex: none; border-radius: 9px; background: var(--switch-off); }
+.sw .on { position: absolute; inset: 0; border-radius: 9px; background: var(--accent); opacity: 0; }
+.sw .knob { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.cursor { position: absolute; left: 0; top: 0; width: 22px; height: 28px; z-index: 20; pointer-events: none; will-change: transform; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.4)); }
+
+.steps { list-style: none; margin: 20px auto 0; padding: 0; max-width: 980px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.steps li { border-top: 2px solid var(--line); padding-top: 8px; font-size: 14px; color: var(--text-2); line-height: 1.35; }
+.steps li.on { border-top-color: var(--accent); color: var(--text); }
+
+section { padding: 56px 0; }
+section.alt { background: var(--bg-alt); }
+h2.sh { font-size: clamp(26px, 4vw, 34px); line-height: 1.15; letter-spacing: -0.01em; margin: 0 0 24px; }
+.feat { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; list-style: none; padding: 0; margin: 0; }
+.feat li { padding: 18px 0; border-top: 1px solid var(--line); }
+.feat h3 { margin: 0 0 4px; font-size: 18px; }
+.feat p { margin: 0; color: var(--text-2); font-size: 16px; }
+.sections { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; margin: 0 0 20px; }
+.sections div { display: flex; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 16px; }
+.sections dt { width: 150px; flex: none; font-weight: 600; }
+.sections dd { margin: 0; color: var(--text-2); }
+p.body-text { color: var(--text-2); margin: 0 0 14px; max-width: 40em; }
+ol.install { margin: 0 0 8px; padding: 0; list-style: none; counter-reset: s; }
+ol.install li { counter-increment: s; position: relative; padding: 0 0 20px 44px; }
+ol.install li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 15px; font-weight: 600; text-align: center; line-height: 28px; }
+ol.install b { display: block; }
+ol.install span { color: var(--text-2); }
+ol.install .command { margin: 10px 0 0; max-width: none; }
+details { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
 summary { cursor: pointer; font-weight: 600; }
-pre { margin: 10px 0 8px; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; overflow-x: auto; }
-details p { margin: 0; }
-nav { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 6px 20px; }
-.release { margin: 10px 0 0; color: var(--muted); }
-footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-@media (max-width: 560px) {
-  main { padding-top: 24px; }
-  header img { width: 56px; height: 56px; margin-top: 0; }
-  h1 { font-size: 24px; }
-  .cols { grid-template-columns: 1fr; gap: 20px; }
+details pre { margin: 12px 0 10px; background: var(--box); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; overflow-x: auto; }
+details p { margin: 0; color: var(--text-2); }
+footer { padding: 32px 0 48px; color: var(--text-2); font-size: 14px; border-top: 1px solid var(--line); }
+footer p { margin: 0 0 6px; }
+footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px; font-size: 15px; }
+
+@media (max-width: 720px) {
+  .feat, .sections { grid-template-columns: 1fr; }
+  .sections dt { width: 130px; }
+  .steps { grid-template-columns: 1fr; gap: 8px; }
+  .hero { padding-top: 32px; }
   .command { flex-direction: column; }
-  button { padding: 10px 18px; }
+  .command code { white-space: normal; overflow-wrap: anywhere; }
 }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <img src="icon.png" alt="">
-    <div>
-      <h1>DiaTweaks</h1>
-      <p class="tagline">Small tweaks for Dia that stay in place when Dia updates, now with the full uBlock Origin.</p>
-    </div>
-  </header>
-
-  <section class="install">
-    <div class="command">
-      <code id="command">curl -fsSL https://tajshaik24.github.io/DiaTweaks/install | sh</code>
-      <button id="copy" type="button">Copy</button>
-    </div>
-    <p>Paste it into Terminal. It installs Dia too if you don't have it.</p>
-  </section>
-
-  <div class="cols">
-    <section>
-      <h2>What it does</h2>
-      <ol>
-        <li>Gets Dia from diabrowser.com if you don't have it.</li>
-        <li>Builds DiaTweaks on your Mac.</li>
-        <li>Patches Dia, then reopens it.</li>
-        <li>Later updates come through Dia's Settings.</li>
-      </ol>
-    </section>
-    <section>
-      <h2>Requirements</h2>
-      <ul>
-        <li>macOS 14 or later on Apple silicon.</li>
-        <li>Apple's Command Line Tools. If they're missing, the command offers to install them; run it again when that finishes.</li>
-      </ul>
-    </section>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon.png" alt="" width="32" height="32">DiaTweaks</a>
+    <a class="btn small" href="#install">Install</a>
   </div>
+</header>
 
-  <details>
-    <summary>Other ways to install</summary>
-    <pre>git clone --depth 1 https://github.com/tajshaik24/DiaTweaks.git ~/DiaTweaks
+<main>
+<div class="wrap hero">
+  <h1>Over 110 tweaks for the Dia browser</h1>
+  <p class="lead">Hide what you don't use, change how Dia looks, or add what it doesn't do. Each tweak has a switch in Dia's own Settings, and your tweaks stay in place when Dia updates. This version adds the full uBlock Origin.</p>
+  <div class="command">
+    <code class="cmd">curl -fsSL https://tajshaik24.github.io/DiaTweaks/install | sh</code>
+    <button class="btn copy" type="button">Copy</button>
+  </div>
+  <p class="meta">Paste it into Terminal. It gets Dia too if you don't have it. macOS 14 or later on Apple silicon.</p>
+</div>
+
+<div class="wrap demo" aria-label="Animated demo: three tweaks switched on in Dia's Settings change the Dia window beside it">
+  <div class="stage" id="stage">
+    <div class="scene" id="scene" aria-hidden="true">
+      <div class="win" id="dia">
+        <div class="dside">
+          <div class="lights"><i></i><i></i><i></i></div>
+          <div class="pins"><span></span><span></span><span></span></div>
+          <div class="tabs" id="tabs"></div>
+        </div>
+        <div class="dmain">
+          <div class="tool">
+            <svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="url">example.com</span>
+            <div class="chat" id="chat"><svg viewBox="0 0 14 14"><path d="M7 1.5c.5 2.6 2 4.1 4.6 4.6-2.6.5-4.1 2-4.6 4.6C6.5 8.1 5 6.6 2.4 6.1 5 5.6 6.5 4.1 7 1.5Z" fill="currentColor"/></svg>Chat</div>
+          </div>
+          <div class="pagewrap" id="pagewrap">
+            <div class="page" id="page"><b></b><i style="width:92%"></i><i style="width:86%"></i><i style="width:90%"></i><div class="art"></div><i style="width:88%"></i><i style="width:94%"></i><i style="width:70%"></i><i style="width:84%"></i></div>
+          </div>
+        </div>
+      </div>
+      <div class="win" id="settings">
+        <div class="stitle"><div class="lights"><i></i><i></i><i></i></div><b>Patches</b></div>
+        <div class="sbody">
+          <div class="slist"><div>General</div><div>Shortcuts</div><div>Passwords</div><div>Extensions</div><div>Advanced</div><hr><div>Home</div><div class="sel">Patches</div></div>
+          <div class="spane">
+            <h5>Toolbar</h5>
+            <div class="grp"><div class="trow" id="t0"><img src="icons/hideChatButton.png" alt=""><span>Hide Chat Button</span><div class="sw"><div class="on"></div><div class="knob"></div></div></div><div class="trow dim"><span>Hide Toolbar</span><div class="sw"><div class="knob"></div></div></div></div>
+            <h5>Page</h5>
+            <div class="grp"><div class="trow" id="t1"><img src="icons/edgeToEdge.png" alt=""><span>Edge-to-Edge Web Pages</span><div class="sw"><div class="on"></div><div class="knob"></div></div></div></div>
+            <h5>Sidebar &amp; Tab Bar</h5>
+            <div class="grp"><div class="trow" id="t2"><img src="icons/compactTabRows.png" alt=""><span>Compact Tab Rows</span><div class="sw"><div class="on"></div><div class="knob"></div></div></div><div class="trow dim"><span>Collapse Pinned Tabs</span><div class="sw"><div class="knob"></div></div></div></div>
+          </div>
+        </div>
+      </div>
+      <svg class="cursor" id="cursor" viewBox="0 0 22 28"><path d="M3 2v20l5.2-4.8 3.4 7.6 3.3-1.5-3.4-7.4H19L3 2Z" fill="#000" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    </div>
+  </div>
+  <ol class="steps" id="steps">
+    <li>Hide Chat Button takes the Chat button out of the toolbar.</li>
+    <li>Edge-to-Edge Web Pages lets the page fill the window.</li>
+    <li>Compact Tab Rows makes sidebar rows shorter.</li>
+  </ol>
+</div>
+
+<section class="alt">
+  <div class="wrap">
+    <h2 class="sh">What it does</h2>
+    <ul class="feat">
+      <li><h3>Switches inside Dia</h3><p>Every tweak has a switch in Dia › Settings › Patches, grouped by the part of Dia it changes, with a preview and a link to its wiki page.</p></li>
+      <li><h3>Stays through Dia updates</h3><p>Software Update in Settings fetches a new Dia or DiaTweaks and patches Dia again. It can install when you quit Dia.</p></li>
+      <li><h3>The full uBlock Origin</h3><p>Not Lite. DiaTweaks runs the real uBlock Origin, which Dia's Chromium no longer allows, and moves to each new release of it.</p></li>
+      <li><h3>A command for Terminal</h3><p><code>diatweaks</code> turns tweaks on and off, pauses them all, exports your settings and updates DiaTweaks.</p></li>
+      <li><h3>Your own tweaks</h3><p>Drop a <code>.m</code> file, a pull request <code>.patch</code> or a <code>.dylib</code> into a folder and it gets its own switch in Settings.</p></li>
+      <li><h3>Easy to undo</h3><p>Pause every tweak at once to see whether a problem is Dia's. After two crashes in a row Dia opens with tweaks off, and Restore puts the original Dia back.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2 class="sh">Tweaks for every part of Dia</h2>
+    <dl class="sections">
+      <div><dt>Page</dt><dd>The padding and corners around web pages, and saving them</dd></div>
+      <div><dt>Toolbar</dt><dd>The toolbar, its buttons and the address field</dd></div>
+      <div><dt>Sidebar &amp; Tab Bar</dt><dd>The sidebar, pinned tabs and tab groups</dd></div>
+      <div><dt>Horizontal Tabs</dt><dd>Pinned tabs and the profile box when tabs are at the top</dd></div>
+      <div><dt>Profiles</dt><dd>Profile emoji and colors, and switching with ⌘1–9</dd></div>
+      <div><dt>Tabs</dt><dd>Grouping, unloading, closing and reopening tabs</dd></div>
+      <div><dt>Command Bar</dt><dd>The command bar and what it suggests</dd></div>
+      <div><dt>New Tab Page</dt><dd>What the new tab page shows</dd></div>
+      <div><dt>AI</dt><dd>Turning off Dia's AI, all at once or one part at a time</dd></div>
+      <div><dt>Window</dt><dd>How the window looks and behaves</dd></div>
+      <div><dt>App</dt><dd>The Dock icon and the tweaks you write yourself</dd></div>
+      <div><dt>Passwords</dt><dd>Password managers and passkeys</dd></div>
+      <div><dt>Links</dt><dd>Opening links in Little Dia or Peek, and the address shown on hover</dd></div>
+      <div><dt>Network</dt><dd>Getting past networks that block sites by name</dd></div>
+      <div><dt>Privacy</dt><dd>Blocking ads and trackers with the full uBlock Origin</dd></div>
+    </dl>
+    <p class="body-text"><a href="https://github.com/tajshaik24/DiaTweaks/wiki">See every tweak on the wiki</a>, each with what it does and when you'd want it.</p>
+  </div>
+</section>
+
+<section class="alt" id="install">
+  <div class="wrap narrow">
+    <h2 class="sh">Install</h2>
+    <ol class="install">
+      <li><b>Paste the command into Terminal</b><span>It gets Dia from diabrowser.com if you don't have it, builds DiaTweaks on your Mac and patches Dia. If Apple's Command Line Tools are missing, it offers to install them; run it again when that finishes.</span>
+        <div class="command"><code class="cmd">curl -fsSL https://tajshaik24.github.io/DiaTweaks/install | sh</code><button class="btn copy" type="button">Copy</button></div></li>
+      <li><b>Let Dia reopen</b><span>Dia quits and reopens with DiaTweaks. If macOS asks about “Dia Safe Storage”, enter your password and click Always Allow.</span></li>
+      <li><b>Turn tweaks on</b><span>Open Dia › Settings › Patches and switch on what you want. Dia changes as you go; a few tweaks ask to relaunch Dia.</span></li>
+    </ol>
+    <p class="body-text">Needs macOS 14 or later on Apple silicon. Don't use <code>sudo</code>: DiaTweaks installs into your own home folder.</p>
+    <details>
+      <summary>Other ways to install</summary>
+      <pre>git clone --depth 1 https://github.com/tajshaik24/DiaTweaks.git ~/DiaTweaks
 ~/DiaTweaks/install.sh</pre>
-    <p>Or <a href="https://github.com/tajshaik24/DiaTweaks/releases/latest">download a release</a> from GitHub.</p>
-  </details>
+      <p>Or <a href="https://github.com/tajshaik24/DiaTweaks/releases/latest">download a release</a> from GitHub.</p>
+    </details>
+  </div>
+</section>
 
-  <nav>
-    <a href="https://github.com/tajshaik24/DiaTweaks/wiki">Wiki</a>
-    <a href="https://github.com/tajshaik24/DiaTweaks">GitHub</a>
-    <a href="https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original">How this fork differs</a>
-  </nav>
-  <p class="release" id="release" hidden></p>
-
-  <footer>DiaTweaks isn't made by The Browser Company. Dia is downloaded from Dia's own site, diabrowser.com.</footer>
+<section>
+  <div class="wrap narrow">
+    <h2 class="sh">Updates</h2>
+    <p class="body-text">Dia's own updater is off, so DiaTweaks can patch each new Dia. Open Dia › Settings › Home › Software Update to check for a new Dia and a new DiaTweaks, download either one, and relaunch Dia to install it. Under Automatic Updates, choose for each whether to check, download or install when you quit Dia.</p>
+    <p class="body-text">From Terminal, <code>diatweaks update</code> updates DiaTweaks and <code>diatweaks update-dia</code> updates Dia.</p>
+    <p class="body-text" id="release" hidden></p>
+  </div>
+</section>
 </main>
+
+<footer>
+  <div class="wrap">
+    <nav>
+      <a href="https://github.com/tajshaik24/DiaTweaks/wiki">Wiki</a>
+      <a href="https://github.com/tajshaik24/DiaTweaks">GitHub</a>
+      <a href="https://github.com/tajshaik24/DiaTweaks/wiki/Differences-from-the-Original">How this fork differs</a>
+    </nav>
+    <p>DiaTweaks is a fork of <a href="https://github.com/JaceThings/DiaTweaks">JaceThings/DiaTweaks</a>. It isn't made by The Browser Company. Dia is downloaded from Dia's own site, diabrowser.com.</p>
+  </div>
+</footer>
+
 <script>
 (function () {
-  var button = document.getElementById('copy');
-  var timer;
-  button.addEventListener('click', function () {
-    var text = document.getElementById('command').textContent;
-    var done = function () {
-      button.textContent = 'Copied';
-      clearTimeout(timer);
-      timer = setTimeout(function () { button.textContent = 'Copy'; }, 1800);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () { selectCommand(); });
-    } else {
-      selectCommand();
+  "use strict";
+
+  /* ---- copy buttons ---- */
+  [].forEach.call(document.querySelectorAll(".copy"), function (button) {
+    var code = button.parentNode.querySelector(".cmd"), timer;
+    function select() {
+      var range = document.createRange();
+      range.selectNodeContents(code);
+      var selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
     }
+    button.addEventListener("click", function () {
+      var done = function () {
+        button.textContent = "Copied";
+        clearTimeout(timer);
+        timer = setTimeout(function () { button.textContent = "Copy"; }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.textContent).then(done, select);
+      else select();
+    });
   });
-  function selectCommand() {
-    var range = document.createRange();
-    range.selectNodeContents(document.getElementById('command'));
-    var selection = getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  }
-  fetch('https://api.github.com/repos/tajshaik24/DiaTweaks/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+
+  /* ---- latest release ---- */
+  fetch("https://api.github.com/repos/tajshaik24/DiaTweaks/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
     .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
     .then(function (release) {
       var date = new Date(release.published_at);
       if (!release.tag_name || isNaN(date)) return;
-      var link = document.createElement('a');
+      var link = document.createElement("a");
       link.href = release.html_url;
       link.textContent = release.tag_name;
-      var line = document.getElementById('release');
-      line.append('Latest release: ', link, ', ' + date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }));
+      var line = document.getElementById("release");
+      line.append("Latest release: ", link, ", " + date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) + ".");
       line.hidden = false;
     })
     .catch(function () {});
+
+  /* ---- demo ---- */
+  var W = 980, H = 470, LOOP = 12000, END = 9000;
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function lerp(a, b, k) { return a + (b - a) * k; }
+  function ease(k) { k = clamp(k, 0, 1); return k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; }
+  // Step response of a damped spring from 0 to 1; t in seconds.
+  function spring(t, stiffness, damping) {
+    if (t <= 0) return 0;
+    var w = Math.sqrt(stiffness), z = damping / (2 * w);
+    if (z < 1) {
+      var wd = w * Math.sqrt(1 - z * z);
+      return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + (z * w / wd) * Math.sin(wd * t));
+    }
+    return 1 - Math.exp(-w * t) * (1 + w * t);
+  }
+
+  var scene = document.getElementById("scene"), stage = document.getElementById("stage");
+  var cursor = document.getElementById("cursor"), chat = document.getElementById("chat");
+  var pagewrap = document.getElementById("pagewrap"), page = document.getElementById("page");
+  var tabs = document.getElementById("tabs");
+  var COLORS = ["#e8603c", "#3c8ce8", "#30b06a", "#9b59d0", "#e0a82e", "#4cb3c4", "#d04f86"];
+  var WIDTHS = [78, 64, 88, 56, 72, 82, 60];
+  var tabEls = COLORS.map(function (c, i) {
+    var t = document.createElement("div");
+    t.className = "tab" + (i === 1 ? " sel" : "");
+    t.innerHTML = '<span class="fav" style="background:' + c + '"></span><span class="ttl" style="width:' + WIDTHS[i] + 'px"></span>';
+    tabs.appendChild(t);
+    return t;
+  });
+  var rows = [0, 1, 2].map(function (i) {
+    var r = document.getElementById("t" + i);
+    return { el: r, sw: r.querySelector(".sw"), on: r.querySelector(".on"), knob: r.querySelector(".knob") };
+  });
+  var chatW = 0;
+
+  var scale = 1, KF = [];
+  function rel(el) {
+    var a = el.getBoundingClientRect(), b = scene.getBoundingClientRect();
+    return { x: (a.left - b.left) / scale, y: (a.top - b.top) / scale, w: a.width / scale, h: a.height / scale };
+  }
+  // When each switch is clicked, in ms.
+  var CLICK = [1900, 4600, 7300];
+  function layout() {
+    scale = Math.min(1, stage.clientWidth / W);
+    scene.style.transform = "scale(" + scale + ")";
+    stage.style.height = (H * scale) + "px";
+    chat.style.width = ""; chatW = chat.offsetWidth;
+    var p = rows.map(function (r) { var o = rel(r.sw); return [o.x + o.w / 2 + 2, o.y + o.h / 2]; });
+    KF = [[0, 720, 420], [700, 720, 420]];
+    CLICK.forEach(function (t, i) { KF.push([t - 600, p[i][0], p[i][1]], [t + 500, p[i][0], p[i][1]]); });
+    KF.push([9000, 760, 420], [LOOP, 760, 420]);
+    render(cur);
+  }
+  function cursorAt(t) {
+    for (var i = 1; i < KF.length; i++) {
+      if (t <= KF[i][0]) {
+        var a = KF[i - 1], b = KF[i], k = ease((t - a[0]) / (b[0] - a[0]));
+        return [lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
+      }
+    }
+    var l = KF[KF.length - 1]; return [l[1], l[2]];
+  }
+
+  var stepEls = document.querySelectorAll("#steps li"), cur = 0;
+  function render(t) {
+    cur = t;
+    var fade = reduce ? 1 : Math.min(clamp(t / 350, 0, 1), clamp((LOOP - t) / 350, 0, 1));
+    scene.style.opacity = fade;
+
+    // Each switch: knob springs over, colour follows.
+    var k = CLICK.map(function (c) { return t < c ? 0 : spring((t - c) / 1000, 300, 26); });
+    rows.forEach(function (r, i) {
+      r.knob.style.transform = "translateX(" + (k[i] * 12) + "px)";
+      r.on.style.opacity = clamp(k[i], 0, 1);
+    });
+
+    // Hide Chat Button: the button shrinks out of the toolbar.
+    var c0 = clamp(k[0], 0, 1);
+    chat.style.width = lerp(chatW, 0, c0) + "px";
+    chat.style.opacity = 1 - clamp(c0 * 1.6, 0, 1);
+    chat.style.paddingLeft = chat.style.paddingRight = lerp(10, 0, c0) + "px";
+
+    // Edge-to-Edge: the padding and corners around the page go.
+    var e = k[1];
+    pagewrap.style.padding = "0 " + lerp(8, 0, e) + "px " + lerp(8, 0, e) + "px 0";
+    page.style.borderRadius = lerp(10, 0, clamp(e, 0, 1)) + "px";
+
+    // Compact Tab Rows: sidebar rows get shorter.
+    var h = lerp(34, 26, k[2]) + "px";
+    tabEls.forEach(function (el) { el.style.height = h; });
+
+    var c = cursorAt(t);
+    var press = CLICK.some(function (x) { return t > x - 60 && t < x + 100; });
+    cursor.style.transform = "translate(" + (c[0] - 3) + "px," + (c[1] - 2) + "px) scale(" + (press ? .9 : 1) + ")";
+    cursor.style.opacity = reduce ? 0 : 1;
+
+    var s = t < CLICK[1] - 800 ? 0 : t < CLICK[2] - 800 ? 1 : 2;
+    for (var j = 0; j < stepEls.length; j++) stepEls[j].className = (!reduce && j === s) ? "on" : "";
+  }
+
+  var raf = 0, start = 0, visible = true;
+  function frame(now) {
+    if (!start) start = now;
+    render((now - start) % LOOP);
+    raf = requestAnimationFrame(frame);
+  }
+  function play() { if (!raf && !reduce && visible && !document.hidden) { start = 0; raf = requestAnimationFrame(frame); } }
+  function pause() { if (raf) { cancelAnimationFrame(raf); raf = 0; } }
+  window.addEventListener("resize", layout);
+  layout();
+  if (reduce) { render(END); return; }
+  // ?t=1234 freezes the demo at that time.
+  var m = /[?&]t=(\d+)/.exec(location.search);
+  if (m) { visible = false; render(+m[1]); return; }
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(function (e) { visible = e[0].isIntersecting; visible ? play() : pause(); }).observe(stage);
+  }
+  document.addEventListener("visibilitychange", function () { document.hidden ? pause() : play(); });
+  play();
 })();
 </script>
 </body>
