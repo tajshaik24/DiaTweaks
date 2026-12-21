@@ -88,7 +88,8 @@ header.top .wrap { display: flex; align-items: center; justify-content: space-be
 .btn:focus-visible, a:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
 .btn.small { font-size: 15px; padding: 7px 14px; border-radius: 8px; }
 
-.hero { padding-top: 56px; padding-bottom: 40px; text-align: center; }
+.hero { padding-top: 40px; padding-bottom: 40px; text-align: center; }
+.hero .logo { display: block; width: 128px; height: 128px; margin: 0 auto 20px; }
 .hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; letter-spacing: -0.02em; margin: 0 auto 16px; max-width: 18ch; font-weight: 700; }
 .hero p.lead { font-size: clamp(18px, 2.4vw, 21px); color: var(--text-2); margin: 0 auto 28px; max-width: 34em; }
 .hero .meta { margin: 14px 0 0; font-size: 14px; color: var(--text-2); }
@@ -200,6 +201,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
   .sections dt { width: 130px; }
   .steps { grid-template-columns: 1fr; gap: 8px; }
   .hero { padding-top: 32px; }
+  .hero .logo { width: 96px; height: 96px; margin-bottom: 16px; }
   .command { flex-direction: column; }
   .command code { white-space: normal; overflow-wrap: anywhere; }
 }
@@ -215,6 +217,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px;
 
 <main>
 <div class="wrap hero">
+  <img class="logo" src="icon.png" alt="" width="128" height="128">
   <h1>Over 110 tweaks for the Dia browser</h1>
   <p class="lead">Hide what you don't use, change how Dia looks, or add what it doesn't do. Each tweak has a switch in Dia's own Settings, and your tweaks stay in place when Dia updates. This version adds the full uBlock Origin.</p>
   <div class="command">
