@@ -17,17 +17,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  # Uploading and deploying in one job made deploy-pages look for the upload before GitHub had registered it
+  # ("No artifacts named github-pages were found"); a second job only starts once the first has finished.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
