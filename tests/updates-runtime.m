@@ -216,7 +216,8 @@ int main(void) {
         expect([logAfterHandoff containsString:@"uninstall --wait"] && ![logAfterHandoff containsString:@"apply --wait"],
                @"DPInstallOnQuit and duplicate handoff do not spawn racing apply after DPHandOffAndQuit uninstall");
 
-        // The download above starts one more check after it ends; let it finish so it can't answer for the stub below.
+        // Creating DPSoftwareUpdateView above starts a check of its own; let it finish, or the check below joins it
+        // and gets the previous stub's answer.
         pumpUntil(^BOOL { return !updates.checking; }, 5);
         writeStubCLI(cli, @"#!/bin/sh\nprintf '{\"dia\":null,\"tweaks\":{\"installed\":\"v1.1.9\",\"latest\":\"v1.2.0\",\"size\":10,\"staged\":null,\"available\":true,\"releaseNotes\":\"\",\"error\":null}}'\n");
         checked = NO;
