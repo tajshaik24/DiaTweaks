@@ -88,6 +88,19 @@ static NSString *DPReasonIn(NSData *data) {
 
 static BOOL DPHandedOff;
 
+// The download itself is curl, a child of diapatch.
+static void DPStopDownload(NSTask *task) {
+    NSTask *children = [NSTask new];
+    children.executableURL = [NSURL fileURLWithPath:@"/usr/bin/pkill"];
+    children.arguments = @[ @"-TERM", @"-P", @(task.processIdentifier).stringValue ];
+    if ([children launchAndReturnError:nil]) {
+        // pkill finds curl through diapatch, so it has to finish first. No run loop: this also runs as Dia quits.
+        NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:2];
+        while (children.running && limit.timeIntervalSinceNow > 0) usleep(5000);
+    }
+    [task terminate];
+}
+
 void DPRunCLIReporting(NSArray<NSString *> *args, void (^completion)(NSString *output, NSString *reason)) {
     DPRunCLITracked(args, nil, completion);
 }
@@ -319,8 +332,11 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
         return;
     }
     [_cancelled removeObject:part];
-    DPRunCLITracked(@[[part isEqual:DPDia] ? @"update" : @"self-update"], ^(NSTask *task) { self->_tasks[part] = task; },
-                    ^(NSString *output, NSString *reason) {
+    DPRunCLITracked(@[[part isEqual:DPDia] ? @"update" : @"self-update"], ^(NSTask *task) {
+        self->_tasks[part] = task;
+        // Cancelled before diapatch had started.
+        if ([self->_cancelled containsObject:part]) DPStopDownload(task);
+    }, ^(NSString *output, NSString *reason) {
         [self->_tasks removeObjectForKey:part];
         BOOL cancelled = [self->_cancelled containsObject:part];
         [self->_cancelled removeObject:part];
@@ -336,14 +352,16 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
         return;
     }
     [_cancelled addObject:part];
-    NSTask *task = _tasks[part];
-    if (!task) return;
-    // The download itself is curl, a child of diapatch.
-    NSTask *children = [NSTask new];
-    children.executableURL = [NSURL fileURLWithPath:@"/usr/bin/pkill"];
-    children.arguments = @[ @"-TERM", @"-P", @(task.processIdentifier).stringValue ];
-    [children launchAndReturnError:nil];
-    [task terminate];
+    // Whoever was waiting meant to install this download, so they must not hear that it ended.
+    [_whenDownloaded[part] removeAllObjects];
+    if (_tasks[part]) DPStopDownload(_tasks[part]);
+}
+
+// A running download holds diapatch's lock, so an install would wait behind it with Dia closed.
+// The next launch downloads again.
+- (void)cancelDownloads {
+    for (NSString *part in DPParts())
+        if (!_pretend[part]) [self cancelDownload:part];
 }
 
 - (BOOL)installing { return _installing; }
@@ -402,6 +420,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
     }
     if (args.count > 1) {
         _installing = YES;
+        [self cancelDownloads];
         [self changed];
         DPHandOffAndQuit([args arrayByAddingObject:@"--window"]);
         // Still here: the handoff didn't start.
@@ -436,6 +455,7 @@ static void DPInstallOnQuit(void) {
     BOOL dia = DPAutoLevelOf(DPDia) == DPAutoInstall && [files fileExistsAtPath:DPSupport(@"staged/Dia.app")] && [files fileExistsAtPath:DPSupport(@"staged/ready")];
     BOOL tweaks = DPAutoLevelOf(DPTweaks) == DPAutoInstall && !DPIsLocalBuild(DPTweaks) && [files fileExistsAtPath:DPSupport(@"staged/DiaTweaks/release.plist")];
     if (!dia && !tweaks) return;
+    [DPUpdates.shared cancelDownloads];
     NSMutableArray *args = [NSMutableArray arrayWithObjects:@"apply", @"--wait", @(getpid()).stringValue, nil];
     if (dia) [args addObject:@"--dia"];
     if (tweaks) [args addObject:@"--tweaks"];

@@ -432,6 +432,115 @@ int main(void) {
         expect([DPReleaseNotesMarkdown(@[], @"https://example.test/tweaks") isEqual:@"No release notes.\n\n[Release Notes](https://example.test/tweaks)"], @"no notes reads No release notes. with a link to the page");
         expect([DPReleaseNotesMarkdown(@[ @{ @"tag_name" : @"v9", @"body" : @"  " } ], nil) isEqual:@"No release notes."], @"a blank body counts as no notes");
 
+        // The status window: checking comes before the download, so only the steps after it read as extracting.
+        DPUpdateWindow *window = DPUpdateWindow.shared;
+        NSString *childFile = [temp stringByAppendingPathComponent:@"child.pid"];
+        NSString *tweaksFlag = [temp stringByAppendingPathComponent:@"tweaks.flag"];
+        // Each download is a diapatch with a child of its own, as curl is. Tweaks finish at once when "quick".
+        NSString *quickFile = [temp stringByAppendingPathComponent:@"quick.flag"];
+        writeStubCLI(cli, [NSString stringWithFormat:
+            @"#!/bin/sh\n"
+            @"echo \"$*\" >> \"%@\"\n"
+            @"if [ \"$1\" = self-update ] && [ -f \"%@\" ]; then touch \"%@\"; exit 0; fi\n"
+            @"if [ \"$1\" = update ] || [ \"$1\" = self-update ]; then sleep 30 & echo $! > \"%@\"; wait; exit 1; fi\n"
+            @"if [ \"$1\" = check ]; then\n"
+            @"  staged=null; available=true\n"
+            @"  if [ -f \"%@\" ]; then staged='\"v1.2.0\"'; available=false; fi\n"
+            @"  printf '{\"dia\":{\"latest\":\"1.59.0 (200)\",\"staged\":null,\"available\":true},\"tweaks\":{\"latest\":\"v1.2.0\",\"staged\":%%s,\"available\":%%s}}' \"$staged\" \"$available\"\n"
+            @"fi\n", logFile, quickFile, tweaksFlag, childFile, tweaksFlag]);
+        checked = NO;
+        [updates check:^{ checked = YES; }];
+        pumpUntil(^BOOL { return checked; }, 5);
+        __block pid_t child = 0;
+        BOOL (^childStarted)(void) = ^BOOL {
+            child = [NSString stringWithContentsOfFile:childFile encoding:NSUTF8StringEncoding error:nil].intValue;
+            return child > 0;
+        };
+        BOOL (^childGone)(void) = ^BOOL { return kill(child, 0) != 0; };
+        BOOL (^idle)(void) = ^BOOL { return !updates.checking && ![updates downloading:DPDia] && ![updates downloading:DPTweaks]; };
+        void (^forgetChild)(void) = ^{
+            child = 0;
+            [NSFileManager.defaultManager removeItemAtPath:childFile error:nil];
+        };
+
+        [updates download:DPTweaks then:nil];
+        pumpUntil(childStarted, 5);
+        DPStatusView *status = [[DPStatusView alloc] initWithIcon:[NSView new]];
+        [window setValue:status forKey:@"status"];
+        [window setValue:@"getting" forKey:@"flow"];
+        [window setValue:@[ DPTweaks ] forKey:@"offered"];
+        for (NSArray *step in @[ @[ @"Checking for updates", @"Downloading update…", @YES ], @[ @"Downloading update", @"Downloading update…", @YES ],
+                                 @[ @"Verifying the download", @"Extracting update…", @NO ], @[ @"Building patched Dia", @"Extracting update…", @NO ],
+                                 @[ @"Signing update", @"Extracting update…", @NO ] ]) {
+            NSDictionary *at = @{ @"version" : @1, @"command" : @"self-update", @"pid" : @(getpid()), @"state" : @"running", @"step" : @"s",
+                                  @"steps" : @[ @{ @"id" : @"s", @"doing" : step[0] } ], @"fraction" : @(-1) };
+            [[NSJSONSerialization dataWithJSONObject:at options:0 error:nil] writeToFile:progressFile atomically:YES];
+            [window performSelector:@selector(render)];
+            expect([status.stepTitle.stringValue isEqual:step[1]] && status.button.enabled == [step[2] boolValue],
+                   [NSString stringWithFormat:@"the status window while diapatch is %@", step[0]]);
+        }
+        [window setValue:nil forKey:@"status"];
+        [window setValue:nil forKey:@"flow"];
+        [NSFileManager.defaultManager removeItemAtPath:progressFile error:nil];
+
+        // Cancel takes diapatch's child with it.
+        [updates cancelDownload:DPTweaks];
+        pumpUntil(childGone, 3);
+        expect(childGone(), @"Cancel stops the process doing the download");
+        pumpUntil(idle, 5);
+        expect(idle() && ![updates failed:DPTweaks], @"a cancelled download ends without a failure");
+
+        // Update Both, then Cancel once DiaTweaks is ready and Dia is still downloading: nothing installs.
+        forgetChild();
+        [NSData.data writeToFile:quickFile atomically:YES];
+        DPHandedOff = NO;
+        int terminations = DPTerminateCount;
+        [@"" writeToFile:logFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        DPSoftwareUpdateView *bothView = [[DPSoftwareUpdateView alloc] initWithFrame:NSMakeRect(0, 0, 560, 400)];
+        pumpUntil(idle, 5);
+        [bothView performSelector:@selector(updateAll:) withObject:nil];
+        pumpUntil(^BOOL { return childStarted() && [updates staged:DPTweaks] && ![updates downloading:DPTweaks]; }, 5);
+        [updates cancelDownload:DPDia];
+        pumpUntil(idle, 5);
+        expect(idle() && DPTerminateCount == terminations && !DPHandedOff && !countInvocations(logFile, @"apply"),
+               @"cancelling Update Both never installs or quits Dia");
+
+        // Installing one part stops the other's download first.
+        forgetChild();
+        __block BOOL heard = NO;
+        [updates download:DPDia then:^{ heard = YES; }];
+        pumpUntil(childStarted, 5);
+        [updates installAndRelaunch:@[ DPTweaks ]];
+        pumpUntil(childGone, 3);
+        pumpUntil(^BOOL { return idle() && countInvocations(logFile, @"apply --tweaks"); }, 5);
+        expect(childGone() && !heard && DPTerminateCount == terminations + 1, @"installing stops a running download before handing off");
+
+        // So does the install on quit. Dia is still staged from above.
+        forgetChild();
+        DPHandedOff = NO;
+        [updates download:DPDia then:nil];
+        pumpUntil(childStarted, 5);
+        DPInstallOnQuit();
+        pumpUntil(childGone, 3);
+        expect(childGone(), @"installing on quit stops a running download");
+        pumpUntil(idle, 5);
+
+        // A release newer than the cached list is fetched again.
+        __block int fetches = 0;
+        __block NSArray *answer = nil;
+        window.notesFetcher = ^(void (^done)(NSArray<NSDictionary *> *)) {
+            fetches++;
+            done(answer);
+        };
+        [window setValue:@[ @{ @"tag_name" : @"v1.1.9" } ] forKey:@"releases"];
+        [window performSelector:@selector(fetchNotes:) withObject:@[ DPTweaks ]];
+        expect(fetches == 1 && [[window valueForKey:@"releasesFailed"] boolValue], @"a list without the offered release is fetched again");
+        answer = @[ @{ @"tag_name" : @"v1.2.0" } ];
+        [window performSelector:@selector(fetchNotes:) withObject:@[ DPTweaks ]];
+        expect(fetches == 2 && ![[window valueForKey:@"releasesFailed"] boolValue], @"a fetch that works clears the earlier failure");
+        [window performSelector:@selector(fetchNotes:) withObject:@[ DPTweaks ]];
+        expect(fetches == 2, @"a list with the offered release is kept");
+
         [NSUserDefaults.standardUserDefaults removePersistentDomainForName:DPTestDomain()];
         [NSFileManager.defaultManager removeItemAtPath:temp error:nil];
         (void)DPLaunchedArgs;

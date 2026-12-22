@@ -481,8 +481,9 @@ static NSView *DPUpdateIcon(NSArray<NSString *> *parts) {
             progress = state.progress;
             NSDictionary *run = [updates run:state.parts.firstObject];
             detail = run[@"detail"];
-            // diapatch's own steps after the download (verifying, building) are "Extracting update…" here.
-            if (run && [run[@"doing"] length] && ![run[@"doing"] hasPrefix:@"Downloading"]) progress = 1;
+            // diapatch's own steps after the download are "Extracting update…" here. Checking comes before it, so Cancel stays on.
+            for (NSString *step in @[ @"Verifying", @"Building", @"Signing" ])
+                if ([run[@"doing"] hasPrefix:step]) progress = 1;
         } else if (allStaged) kind = DPUpdateReady;
         else return;
     }
@@ -569,12 +570,21 @@ NSString *DPOfferNotesMarkdown(NSArray<NSDictionary *> *releases, BOOL failed, N
 }
 
 - (void)fetchNotes:(NSArray<NSString *> *)parts {
-    if (![parts containsObject:DPTweaks] || _releases || _fetching) return;
+    if (![parts containsObject:DPTweaks] || _fetching) return;
+    if (_releases) {
+        // A release published since the list was fetched isn't in it, so fetch again.
+        id latest = DPUpdates.shared.found[DPTweaks][@"latest"];
+        BOOL listed = ![latest isKindOfClass:NSString.class];
+        for (id release in _releases)
+            listed |= [release isKindOfClass:NSDictionary.class] && [release[@"tag_name"] isEqual:latest];
+        if (listed) return;
+        _releases = nil;
+    }
     _fetching = YES;
     void (^done)(NSArray<NSDictionary *> *) = ^(NSArray<NSDictionary *> *releases) {
         self->_fetching = NO;
-        if (releases) self->_releases = releases;
-        else self->_releasesFailed = YES;
+        self->_releases = releases;
+        self->_releasesFailed = !releases;
         if (self->_notesView) [self loadNotesFor:self->_offered];
     };
     if (_notesFetcher) _notesFetcher(done);
@@ -650,8 +660,9 @@ static void DPFetchReleases(void (^done)(NSArray<NSDictionary *> *)) {
     notes.textContainer.widthTracksTextView = YES;
     scroll.documentView = notes;
     _notesView = notes;
-    [self loadNotesFor:parts];
+    // Fetch first: a stale list is dropped, and the notes stay blank until the new one arrives.
     [self fetchNotes:parts];
+    [self loadNotesFor:parts];
 
     NSButton *automatic = [NSButton checkboxWithTitle:@"Automatically download and install updates in the future" target:self action:@selector(autoChanged:)];
     automatic.controlSize = NSControlSizeSmall;
