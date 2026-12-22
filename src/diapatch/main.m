@@ -31,6 +31,8 @@ static NSString *gHome, *gApp, *gCache, *gPristine, *gStaged, *gReady;
 static const char *gCommand;
 static FILE *gLog;
 static NSString *gFailure, *gLastSaid;
+// Set when the downloaded Dia itself can't be patched, not when something on this Mac got in the way.
+static BOOL gUnpatchable;
 static RunProgress *gProgress;
 
 static BOOL emit(FILE *out, NSString *format, ...) NS_FORMAT_FUNCTION(2, 3);
@@ -55,6 +57,8 @@ static BOOL emit(FILE *out, NSString *format, ...) {
 #define note(...) emit(NULL, __VA_ARGS__)
 #define say(...) emit(stdout, __VA_ARGS__)
 #define fail(...) emit(stderr, __VA_ARGS__)
+// A failure that the same download would hit again.
+#define unpatchable(...) (gUnpatchable = YES, fail(__VA_ARGS__))
 
 static NSString *env(const char *name) {
     const char *value = getenv(name);
@@ -281,10 +285,14 @@ static BOOL claimsOfficial(NSString *app) {
 
 static BOOL verifyOfficial(NSString *app) {
     note(@"verifying %@", app);
-    return ([infoOf(app)[@"CFBundleIdentifier"] isEqual:@"company.thebrowser.dia"] || fail(@"%@ is not Dia", app))
-        && check(@[ @"/usr/bin/codesign", @"--verify", @"--deep", @"--strict", @"-R",
-                    @"=anchor apple generic and certificate leaf[subject.OU] = \"S6N382Y83G\"", app ])
-        && check(@[ @"/usr/sbin/spctl", @"--assess", @"--type", @"execute", app ]);
+    if (![infoOf(app)[@"CFBundleIdentifier"] isEqual:@"company.thebrowser.dia"]) return unpatchable(@"%@ is not Dia", app);
+    NSString *output;
+    int status = run(@[ @"/usr/bin/codesign", @"--verify", @"--deep", @"--strict", @"-R",
+                        @"=anchor apple generic and certificate leaf[subject.OU] = \"S6N382Y83G\"", app ], &output);
+    // 3 is codesign's "the requirement isn't met": someone else signed it. Its other failures can pass on a retry.
+    if (status == 3) gUnpatchable = YES;
+    if (status != 0) return fail(@"codesign failed (%d): %@", status, trimmed(output));
+    return check(@[ @"/usr/sbin/spctl", @"--assess", @"--type", @"execute", app ]);
 }
 
 static BOOL appRunning(void) {
@@ -318,7 +326,7 @@ static void waitForQuit(pid_t pid) {
     }
 }
 
-static BOOL malformed(NSString *path) { return fail(@"%@ has malformed load commands", path); }
+static BOOL malformed(NSString *path) { return unpatchable(@"%@ has malformed load commands", path); }
 
 static int writeAt(int fd, const void *bytes, size_t size, off_t offset) {
     ssize_t written = pwrite(fd, bytes, size, offset);
@@ -328,7 +336,7 @@ static int writeAt(int fd, const void *bytes, size_t size, off_t offset) {
 static BOOL addLoadCommand(NSString *path, NSString *dylib) {
     struct stat st;
     if (lstat(path.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode))
-        return fail(@"%@ is not a regular file", path);
+        return unpatchable(@"%@ is not a regular file", path);
     const char *name = dylib.fileSystemRepresentation;
     size_t nameLen = strlen(name);
     uint32_t size = (uint32_t)(sizeof(struct dylib_command) + nameLen + 8) & ~7u;
@@ -340,7 +348,7 @@ static BOOL addLoadCommand(NSString *path, NSString *dylib) {
         const uint8_t *bytes = data.bytes;
         const struct mach_header_64 *header = data.bytes;
         if (data.length < sizeof *header || header->magic != MH_MAGIC_64 || header->cputype != CPU_TYPE_ARM64)
-            return fail(@"DiaTweaks requires Apple Silicon (arm64 Dia.app), and %@ isn't a thin arm64 executable", path);
+            return unpatchable(@"DiaTweaks requires Apple Silicon (arm64 Dia.app), and %@ isn't a thin arm64 executable", path);
         end = sizeof *header + (uint64_t)header->sizeofcmds;
         uint64_t firstSection = data.length;
         if (end > data.length) return malformed(path);
@@ -377,7 +385,7 @@ static BOOL addLoadCommand(NSString *path, NSString *dylib) {
         if (alreadyLoaded) return YES;
         BOOL room = header->ncmds < UINT32_MAX && header->sizeofcmds <= UINT32_MAX - size && end + size <= firstSection;
         for (uint64_t i = end; room && i < end + size; i++) room = !bytes[i];
-        if (!room) return fail(@"%@ has no room for another load command", path);
+        if (!room) return unpatchable(@"%@ has no room for another load command", path);
         counts[0] = header->ncmds + 1;
         counts[1] = header->sizeofcmds + size;
     }
@@ -409,6 +417,7 @@ static BOOL configureInfo(NSString *app) {
     NSURL *url = [NSURL fileURLWithPath:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];
     NSError *error;
     NSMutableDictionary *info = [[NSMutableDictionary alloc] initWithContentsOfURL:url error:&error];
+    if (!info) return unpatchable(@"cannot read %@: %@", url.path, error.localizedDescription);
     info[@"SUEnableAutomaticChecks"] = info[@"SUAutomaticallyUpdate"] = @NO;
     info[@"DiaPatches"] = @YES;
     [info removeObjectForKey:@"SUFeedURL"];
@@ -1185,12 +1194,13 @@ static BOOL update(void) {
         return fail(@"cannot download Dia %@: %@", release.version, offline(output));
     }
     gFailure = nil;
+    gUnpatchable = NO;
     progressStep(@"verify");
     BOOL unpacked = check(@[ @"/usr/bin/ditto", @"-x", @"-k", zip, work ]) && check(@[ @"/usr/bin/xattr", @"-cr", work ]);
-    BOOL official = unpacked && ([buildOf(app) isEqual:release.build] || fail(@"the download holds build %@, not %@", buildOf(app), release.build))
+    BOOL official = unpacked && ([buildOf(app) isEqual:release.build] || unpatchable(@"the download holds build %@, not %@", buildOf(app), release.build))
         && verifyOfficial(app);
     BOOL built = official && build(app);
-    if (unpacked && !built) rememberUnpatchable(release, official ? @"patch" : @"verify");
+    if (!built && gUnpatchable) rememberUnpatchable(release, official ? @"patch" : @"verify");
     BOOL ok = built && makeDir(gPristine.stringByDeletingLastPathComponent) && moveBundle(app, gPristine) && (DPForgetApp(gPristine), YES);
     removeTree(work);
     if (ok) removeTree(unpatchableFile());
