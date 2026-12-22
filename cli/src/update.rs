@@ -2,7 +2,7 @@ use anyhow::{bail, Result};
 
 use crate::{
     child::OnInterrupt,
-    dia::Diapatch,
+    dia::{self, Diapatch},
     env::Env,
     lock,
     signals::{self, Cancelled},
@@ -68,7 +68,49 @@ pub fn run(env: &Env, ui: &Ui) -> Result<()> {
     if !done.status.success() {
         return Err(spinner.fail(done.failure("Couldn't patch Dia:", 12, &env.support)));
     }
-    spinner.stop("Patched Dia");
-    ui.done("DiaTweaks is up to date.");
+    // diapatch also succeeds when Dia didn't quit in time and the patched copy is still waiting.
+    let waiting = dia::staged_ready(&env.support);
+    let (step, summary) = outcome(
+        waiting,
+        dia::is_patched(&env.app),
+        waiting || dia::came_back(&env.app),
+    );
+    spinner.stop(step);
+    ui.done(summary);
     Ok(())
+}
+
+fn outcome(waiting: bool, patched: bool, running: bool) -> (&'static str, &'static str) {
+    match (waiting, patched, running) {
+        (true, true, _) => (
+            "Dia hasn't quit yet",
+            "DiaTweaks is updated. The patched Dia installs the next time you quit Dia.",
+        ),
+        (true, false, _) => (
+            "Dia hasn't quit yet",
+            "DiaTweaks is updated, but Dia isn't patched yet. Quit Dia, then run `diatweaks update` again.",
+        ),
+        (false, _, false) => ("Patched Dia", "DiaTweaks is up to date. Open Dia to use it."),
+        (false, _, true) => ("Patched Dia", "DiaTweaks is up to date."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_what_is_left_to_do_after_patching() {
+        assert_eq!(
+            outcome(false, true, true),
+            ("Patched Dia", "DiaTweaks is up to date.")
+        );
+        assert!(outcome(false, true, false).1.contains("Open Dia"));
+        assert!(outcome(true, true, true)
+            .1
+            .contains("next time you quit Dia"));
+        let (step, summary) = outcome(true, false, true);
+        assert_ne!(step, "Patched Dia");
+        assert!(summary.contains("Quit Dia, then run `diatweaks update`"));
+    }
 }
