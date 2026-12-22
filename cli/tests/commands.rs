@@ -476,6 +476,14 @@ fn pause_says_baked_tweaks_need_a_relaunch() {
     let dia = app.join("Contents/MacOS/Dia");
     fs::copy("/bin/sleep", &dia).unwrap();
     fs::set_permissions(&dia, fs::Permissions::from_mode(0o755)).unwrap();
+    // A copied system binary keeps Apple's signature, which macOS rejects at this path: it kills the fake Dia at
+    // launch and writes a Dia crash report. Signing the copy ad hoc lets it run.
+    let signed = Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&dia)
+        .output()
+        .unwrap();
+    assert!(signed.status.success(), "{}", err(&signed));
     let _running = RunningDia(Command::new(&dia).arg("60").spawn().unwrap());
     let paused = sandbox.run(&["pause"]);
     assert!(paused.status.success(), "{}", err(&paused));
