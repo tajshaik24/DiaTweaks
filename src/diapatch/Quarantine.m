@@ -9,20 +9,32 @@ static BOOL hasQuarantine(const char *path) { return getxattr(path, kQuarantine,
 
 BOOL DPHasQuarantine(NSString *path) { return hasQuarantine(path.fileSystemRepresentation); }
 
-// Whether macOS refuses to run or load this marked item: Mach-O code, anything executable, a dylib or bundle by name,
-// or an app. Data that Dia writes (JSON, the passkey extension's scripts, sockets) is marked too, but loads fine.
+// Whether macOS refuses to run or load this marked item: Mach-O code, an executable script, a dylib or bundle by name,
+// or an app. Data that Dia writes (JSON, the passkey extension's scripts, sockets) is marked too, but loads fine, and
+// so does an extension's JavaScript that happens to have the executable bit (uBlock Origin's scriptlets.js has it).
 static BOOL isCode(FTSENT *entry) {
     NSString *name = @(entry->fts_name);
     if ([@[ @"app", @"framework", @"bundle", @"dylib", @"so" ] containsObject:name.pathExtension.lowercaseString]) return YES;
     if (entry->fts_info != FTS_F) return NO;
-    if (entry->fts_statp->st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) return YES;
     uint32_t magic = 0;
     FILE *file = fopen(entry->fts_accpath, "rb");
     if (!file) return NO;
     size_t read = fread(&magic, sizeof magic, 1, file);
     fclose(file);
-    return read == 1 && (magic == 0xfeedfacf || magic == 0xcffaedfe || magic == 0xfeedface || magic == 0xcefaedfe
-                         || magic == 0xcafebabe || magic == 0xbebafeca);
+    if (read != 1) return NO;
+    if (magic == 0xfeedfacf || magic == 0xcffaedfe || magic == 0xfeedface || magic == 0xcefaedfe || magic == 0xcafebabe
+        || magic == 0xbebafeca)
+        return YES;
+    BOOL shebang = ((const char *)&magic)[0] == '#' && ((const char *)&magic)[1] == '!';
+    return shebang && (entry->fts_statp->st_mode & (S_IXUSR | S_IXGRP | S_IXOTH));
+}
+
+// App Icon's Dock tiles (icons/builds/<build>/tiles/*.app): stand-in bundles Dia writes so IconServices draws the chosen
+// icon. Nothing opens them, so their mark does no harm, and Dia marks each new one again.
+static BOOL isIconTiles(FTSENT *entry) {
+    if (entry->fts_info != FTS_D || strcmp(entry->fts_name, "tiles") != 0) return NO;
+    NSString *path = @(entry->fts_path);
+    return [path.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent isEqualToString:@"builds"];
 }
 
 // Visits root and everything under it without following symlinks or crossing into other volumes.
@@ -33,6 +45,10 @@ static NSUInteger walk(NSString *root, BOOL strip, BOOL stopAtFirst, BOOL codeOn
     NSUInteger count = 0;
     FTSENT *entry;
     while ((entry = fts_read(tree))) {
+        if (codeOnly && isIconTiles(entry)) {
+            fts_set(tree, entry, FTS_SKIP);
+            continue;
+        }
         if (entry->fts_info == FTS_DP || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS || !hasQuarantine(entry->fts_path)) continue;
         if (codeOnly && !isCode(entry)) continue;
         count++;

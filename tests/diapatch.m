@@ -703,7 +703,8 @@ static void testQuarantine(NSString *dir) {
     NSString *contents = [gApp stringByAppendingPathComponent:@"Contents"], *executable = [contents stringByAppendingPathComponent:@"MacOS/Dia"];
     [files createDirectoryAtPath:executable.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
     [@{ @"CFBundleExecutable" : @"Dia" } writeToFile:[contents stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
-    [@"x" writeToFile:executable atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [@"#!/bin/sh\n" writeToFile:executable atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [@"#!/bin/sh\n" writeToFile:tool atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     chmod(tool.fileSystemRepresentation, 0755);
     chmod(executable.fileSystemRepresentation, 0755);
     // Data Dia writes into the folder is marked too, but loads fine: status doesn't report it and repair leaves it.
@@ -714,6 +715,27 @@ static void testQuarantine(NSString *dir) {
     markDownloaded(script);
     expect(!quarantinedFiles(NULL), @"marked data alone isn't reported");
     expect(repairQuarantine() && DPHasQuarantine(data), @"repair has nothing to do for marked data alone");
+    // Extension JavaScript with the executable bit (uBlock Origin's scriptlets.js) is data too.
+    NSString *scriptlets = [tree stringByAppendingPathComponent:@"scriptlets.js"];
+    [@"(function(){})();" writeToFile:scriptlets atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    chmod(scriptlets.fileSystemRepresentation, 0755);
+    markDownloaded(scriptlets);
+    expect(!quarantinedFiles(NULL), @"marked executable JavaScript without #! isn't reported");
+    // App Icon's Dock tiles are bundles nothing opens, so their mark isn't reported either.
+    NSString *tile = [tree stringByAppendingPathComponent:@"icons/builds/93918/tiles/1-1-0-0.app"];
+    NSString *stub = [tile stringByAppendingPathComponent:@"Contents/MacOS/Stub"];
+    [files createDirectoryAtPath:stub.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+    [@"#!/bin/sh\n" writeToFile:stub atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    chmod(stub.fileSystemRepresentation, 0755);
+    markDownloaded(tile);
+    markDownloaded(stub);
+    expect(!quarantinedFiles(NULL), @"a marked App Icon Dock tile isn't reported");
+    NSString *other = [tree stringByAppendingPathComponent:@"icons/Other.app"];
+    [files createDirectoryAtPath:other withIntermediateDirectories:YES attributes:nil error:NULL];
+    markDownloaded(other);
+    expect(quarantinedFiles(NULL), @"a marked app elsewhere is still reported");
+    expect(repairQuarantine() && !quarantinedFiles(NULL) && !DPHasQuarantine(tile) && !DPHasQuarantine(scriptlets), @"repair still clears tiles and scripts");
+    [files removeItemAtPath:other error:NULL];
     // Code is: an executable, a Mach-O file whatever its mode, and a dylib by name.
     NSString *macho = [tree stringByAppendingPathComponent:@"helper"];
     uint32_t magic = 0xfeedfacf;
