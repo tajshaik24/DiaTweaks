@@ -173,6 +173,25 @@ static DPFakeWindow *fakeWindow(void) {
 }
 @end
 
+@interface DPFakeScriptTab : NSObject
+@property NSString *tabId, *URL;
+@end
+@implementation DPFakeScriptTab
+@end
+
+@interface DPFakeScriptWindow : NSObject
+@property NSString *windowId;
+@property NSArray *appleScriptTabs;
+@end
+@implementation DPFakeScriptWindow
+@end
+
+@interface DPFakeScriptDelegate : NSObject
+@property NSArray *appleScriptWindows;
+@end
+@implementation DPFakeScriptDelegate
+@end
+
 @interface DPCountingMenu : NSMenu
 @property int reads;
 @end
@@ -240,6 +259,11 @@ static void settle(BOOL (^done)(void)) {
 
 static NSEvent *key(NSString *characters, NSEventModifierFlags flags) {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil
+                          characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:0];
+}
+
+static NSEvent *keyInWindow(NSWindow *window, NSString *characters, NSEventModifierFlags flags) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:window.windowNumber context:nil
                           characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:0];
 }
 
@@ -423,11 +447,81 @@ int main(void) {
         settle(^BOOL{ return undoer.calls.count > 0; });
         expectEqual(undoer.calls, (@[ @[ @"remove", (@[ @4, @5 ]) ] ]), @"and takes the tabs back out of their groups");
         expect(!DPCanUndoGrouping() && !DPUndoMonitor, @"after which nothing is left to undo or watch");
+
+        NSWindow *firstWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 100, 100) styleMask:NSWindowStyleMaskTitled
+                                                             backing:NSBackingStoreBuffered defer:NO];
+        NSWindow *secondWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10100, -10000, 100, 100) styleMask:NSWindowStyleMaskTitled
+                                                              backing:NSBackingStoreBuffered defer:NO];
+        firstWindow.releasedWhenClosed = NO;
+        secondWindow.releasedWhenClosed = NO;
+        DPFakeDelegate *windowed = [DPFakeDelegate new];
+        __block int turns = 0;
+        void (^fewTurns)(void) = ^{ turns = 0; settle(^BOOL{ return ++turns > 5; }); };
+
+        gWindow = firstWindow;
+        DPOfferUndo(windowed, browser, @[ @7 ], nil);
+        NSEvent *elsewhere = keyInWindow(secondWindow, @"z", NSEventModifierFlagCommand);
+        expect(elsewhere.window == secondWindow, @"the other window's Command-Z comes from that window");
+        expect(DPUndoKey(elsewhere) == elsewhere, @"Command-Z in another window leaves the grouping undo alone");
+        fewTurns();
+        expect(!windowed.calls.count && !DPCanUndoGrouping(), @"and the grouping made in the first window stays grouped");
+
+        gWindow = firstWindow;
+        DPOfferUndo(windowed, browser, @[ @7 ], nil);
+        NSEvent *here = keyInWindow(firstWindow, @"z", NSEventModifierFlagCommand);
+        expect(here.window == firstWindow, @"Command-Z in the first window comes from that window");
+        expect(DPUndoKey(here) == nil, @"Command-Z in the window the grouping was made in still undoes it");
+        settle(^BOOL{ return windowed.calls.count > 0; });
+        expectEqual(windowed.calls, (@[ @[ @"remove", (@[ @7 ]) ] ]), @"and takes that window's tabs back out of their groups");
+        [windowed.calls removeAllObjects];
+
+        gWindow = firstWindow;
+        DPOfferRegroup(windowed, browser, @[ @{@"op": @"add", @"group": @"g", @"ids": @[ @8 ]} ]);
+        NSEvent *elsewhereRegroup = keyInWindow(secondWindow, @"z", NSEventModifierFlagCommand);
+        expect(elsewhereRegroup.window == secondWindow, @"the other window's Command-Z comes from that window");
+        expect(DPUndoKey(elsewhereRegroup) == elsewhereRegroup, @"Command-Z in another window leaves the regrouping undo alone");
+        fewTurns();
+        expect(!windowed.calls.count && !DPCanUndoGrouping(), @"and the tabs regrouped in the first window stay regrouped");
+        gWindow = nil;
+
         DPOfferUndo(undoer, browser, @[ @6 ], nil);
         DPGroupTabs.on = NO;
         DPApplyGroupTabs(&DPGroupTabs);
         expect(!DPCanUndoGrouping() && !DPUndoMonitor, @"turning the tweak off drops the undo and stops watching");
         DPGroupTabs.on = YES;
+
+        // Undo restores tab order in the window that was grouped, even when another window holds the same pages.
+        NSString *urlA = @"https://a.test/", *urlB = @"https://b.test/";
+        DPFakeScriptTab *firstA = [DPFakeScriptTab new], *firstB = [DPFakeScriptTab new];
+        firstA.tabId = @"first-a";
+        firstA.URL = urlA;
+        firstB.tabId = @"first-b";
+        firstB.URL = urlB;
+        DPFakeScriptTab *secondB = [DPFakeScriptTab new], *secondA = [DPFakeScriptTab new];
+        secondB.tabId = @"second-b";
+        secondB.URL = urlB;
+        secondA.tabId = @"second-a";
+        secondA.URL = urlA;
+        DPFakeScriptWindow *firstScript = [DPFakeScriptWindow new];
+        firstScript.windowId = @"w-first";
+        firstScript.appleScriptTabs = @[ firstA, firstB ];
+        DPFakeScriptWindow *secondScript = [DPFakeScriptWindow new];
+        secondScript.windowId = @"w-second";
+        secondScript.appleScriptTabs = @[ secondB, secondA ];
+        DPFakeScriptDelegate *scriptDelegate = [DPFakeScriptDelegate new];
+        scriptDelegate.appleScriptWindows = @[ firstScript, secondScript ];
+        id oldDelegate = NSApp.delegate;
+        NSApp.delegate = (id)scriptDelegate;
+        NSDictionary *urls = @{ @1: urlA, @2: urlB };
+        DPFakeWindow *groupedWindow = fakeWindow();
+        groupedWindow.identifier = @"w-second";
+        gWindow = groupedWindow;
+        expectEqual(DPTabPlaces(browser, urls), (@{ @"order": @[ @"second-b", @"second-a" ], @"sessions": @{ @"second-b": @2, @"second-a": @1 } }),
+                    @"undo restores tab order in the window that was grouped, not another window with the same pages");
+        gWindow = nil;
+        expectEqual(DPTabPlaces(browser, urls), (@{ @"order": @[ @"first-a", @"first-b" ], @"sessions": @{ @"first-a": @1, @"first-b": @2 } }),
+                    @"with no window known the best-matching window is still used");
+        NSApp.delegate = (id)oldDelegate;
 
         NSMutableArray *now = [(NSArray *)@[ @"a", NSNull.null ] mutableCopy];
         expectEqual(DPPlanMoves((NSArray *)@[ NSNull.null, @"a" ], now, @{@"a": @1}, 0), (@[ @[ @1, @1 ] ]), @"a tab Dia lists without an ID is planned around, not compared as a string");

@@ -29,7 +29,17 @@ pub fn run(env: &Env, ui: &Ui) -> Result<()> {
     let download =
         spinner.check(diapatch.run(&["self-update"], OnInterrupt::StopDownloads, &spinner))?;
     if signals::interrupted() {
-        return Err(spinner.fail(Cancelled::nothing_changed().into()));
+        let staged = download.status.success()
+            && env.support.join("staged/DiaTweaks/release.plist").exists();
+        let cancelled = if staged {
+            Cancelled(
+                "Stopped after the new DiaTweaks was downloaded. Run `diatweaks update` to install it."
+                    .into(),
+            )
+        } else {
+            Cancelled::nothing_changed()
+        };
+        return Err(spinner.fail(cancelled.into()));
     }
     if !download.status.success() {
         return Err(spinner.fail(download.failure("Couldn't update DiaTweaks.", 3, &env.support)));

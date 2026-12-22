@@ -604,6 +604,23 @@ static void DPCheckFrontTabNoted(Class pageCls, Class stripCls, Class plusCls, C
     [NSNotificationCenter.defaultCenter postNotificationName:NSMenuWillSendActionNotification object:nil userInfo:@{ @"MenuItem" : other }];
     CHECK(DPRecentIs(window, site, stale), "other menu actions leave the recent tabs alone");
     DPSet(window, &DPNewGroupAtKey, nil);
+    DPSet(window, &DPClosedAtKey, @(NSProcessInfo.processInfo.systemUptime));
+    [NSNotificationCenter.defaultCenter postNotificationName:NSMenuWillSendActionNotification object:nil userInfo:@{ @"MenuItem" : newTabItem }];
+    DPFakeTab *menuTab = DPTab(@"front-menu", @"");
+    [script.front.appleScriptTabs addObject:menuTab];
+    script.activeTab = menuTab;
+    NSView *menuPage = [[pageCls alloc] initWithFrame:window.contentView.bounds];
+    [menuPage addSubview:[[_TtC20AssistantPanelUIBase22AssistantPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 400, 60)]];
+    [window.contentView addSubview:menuPage];
+    DPSpin(0.05);
+    DPCommandBarOverlay *menuBar = DPGet(window, &DPOverlayKey);
+    CHECK(menuBar && menuBar.openedTab == menuTab, "File > New Tab right after closing a tab opens the bar");
+    if (menuBar) DPDismiss(menuBar, NO);
+    [menuPage removeFromSuperview];
+    [script.front.appleScriptTabs removeObject:menuTab];
+    script.activeTab = site;
+    DPSet(window, &DPBlankKey, nil);
+    DPSet(window, &DPClosedAtKey, nil);
     gKeyWindow = nil;
 
     // A new tab's bar leaves the tab it came from in front, so the tab in front says nothing new.

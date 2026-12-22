@@ -1349,7 +1349,10 @@ static void DPNoteMenuAction(NSNotification *note) {
     NSString *title = [note.userInfo[@"MenuItem"] title];
     NSWindow *window = DPIsKind(NSApp.keyWindow, DPDiaWindow) ? NSApp.keyWindow : NSApp.mainWindow;
     if (!DPCommandBar.on || !window) return;
-    if ([title isEqualToString:@"New Tab"]) DPNoteFrontTab(window);
+    if ([title isEqualToString:@"New Tab"]) {
+        DPSet(window, &DPClosedAtKey, nil);
+        DPNoteFrontTab(window);
+    }
     BOOL closes = [title hasPrefix:@"Close Tab"] || [title hasPrefix:@"Close Other Tabs"];
     const void *key = closes ? &DPClosedAtKey : [title hasPrefix:@"New Group"] ? &DPNewGroupAtKey : NULL;
     if (key) DPSet(window, key, @(NSProcessInfo.processInfo.systemUptime));

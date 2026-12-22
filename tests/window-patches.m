@@ -66,6 +66,7 @@ BOOL DPHiding(void) { return gHiding; }
 BOOL DPHidesTab(NSString *tabID) { return gHiding && [tabID isEqual:@"parked-1"]; }
 BOOL DPHidingATab(NSWindow *window) { return NO; }
 BOOL DPParkingAny(void) { return gHiding; }
+void DPRefreshStandIns(void) {}
 NSString *DPRowName(NSCollectionView *list, NSIndexPath *path) { return path.item == 0 ? @".tab(parked-1)" : @".tab(real-2)"; }
 NSString *DPTabIn(NSString *rowName) { return [rowName containsString:@"parked-1"] ? @"parked-1" : @"real-2"; }
 

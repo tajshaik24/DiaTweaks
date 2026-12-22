@@ -160,9 +160,12 @@ static int run(NSArray<NSString *> *argv, NSString **output) {
     NSPipe *pipe = NSPipe.pipe;
     task.standardInput = NSFileHandle.fileHandleWithNullDevice;
     task.standardOutput = task.standardError = pipe;
+    dispatch_semaphore_t exited = dispatch_semaphore_create(0);
+    // waitUntilExit polls, and returns about 65 ms after the child is gone.
+    task.terminationHandler = ^(NSTask *_) { dispatch_semaphore_signal(exited); };
     if (![task launchAndReturnError:NULL]) return -1;
     NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
-    [task waitUntilExit];
+    dispatch_semaphore_wait(exited, DISPATCH_TIME_FOREVER);
     if (output)
         *output = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
             ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
