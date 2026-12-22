@@ -139,6 +139,10 @@ check-site:
 	scripts/get-dia --self-test
 	@t=$$(mktemp -d) && HOME=$$t DIATWEAKS_BOOTSTRAP_DIR=$$t/DiaTweaks sh site/install --dry-run -y | grep -q 'would clone' \
 		&& [ -z "$$(ls -A $$t)" ] && echo "bootstrap dry run touched nothing"
+	@t=$$(mktemp -d) && mkdir -p $$t/DiaTweaks/.git $$t/DiaTweaks/scripts \
+		&& printf '#!/bin/sh\necho "get-dia $$*"\n' > $$t/DiaTweaks/scripts/get-dia && chmod +x $$t/DiaTweaks/scripts/get-dia \
+		&& HOME=$$t DIATWEAKS_BOOTSTRAP_DRY_RUN= DIATWEAKS_BOOTSTRAP_DIR=$$t/DiaTweaks sh site/install --dry-run -y | grep -qx 'get-dia --dry-run' \
+		&& echo "bootstrap dry run with a clone only dry-runs get-dia"
 
 check: check-site
 .PHONY: check-site

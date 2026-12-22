@@ -60,7 +60,7 @@ diatweaks_bootstrap() {
         git clone --depth 1 -q "$repo" "$dir" || fail "couldn't download DiaTweaks from $repo."
     fi
 
-    "$dir/scripts/get-dia" || exit 1
+    "$dir/scripts/get-dia" ${dry:+--dry-run} || exit 1
     [ -z "$only_dia" ] || return 0
     [ -z "$dry" ] || { plan "run $dir/install.sh $yes"; return 0; }
     echo "Installing DiaTweaks..."
