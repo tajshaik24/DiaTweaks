@@ -1617,7 +1617,7 @@ int main(int argc, const char *argv[]) {
         }
         if (pid) waitForQuit(pid);
         if (quitCancelled(pid)) {
-            fail(@"Dia didn't quit, so nothing was installed. Try again from Dia's Settings.");
+            fail(@"Dia didn't quit, so nothing was changed. Try again from Dia's Settings.");
             [gProgress fail:gFailure];
             return 1;
         }
