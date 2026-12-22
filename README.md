@@ -33,7 +33,7 @@ Unofficial and not affiliated with The Browser Company. Requires macOS 14 or lat
 
 ## This fork
 
-This is a fork of [JaceThings/DiaTweaks](https://github.com/JaceThings/DiaTweaks). A daily job merges every change
+This is a fork of [JaceThings/DiaTweaks](https://github.com/JaceThings/DiaTweaks). A job every 4 hours merges every change
 from the original, and the fork adds these on top:
 
 - **The full uBlock Origin** — not Lite: the real [uBlock Origin](https://github.com/tajshaik24/DiaTweaks/wiki/uBlock-Origin),
@@ -60,9 +60,9 @@ from the original, and the fork adds these on top:
   Dia 1.58, and updates set to install on quit really do.
 - **Its own releases** — DiaTweaks updates itself from [this fork's releases](https://github.com/tajshaik24/DiaTweaks/releases),
   named after the original's with one more number: `v1.2.0.2` is the fork's second release on the original's 1.2.0.
-  When the original changes or a new uBlock Origin ships, the daily job builds, tests and publishes one.
+  When the original changes or a new uBlock Origin ships, that job builds, tests and publishes one.
 - **Its own wiki** — [the wiki](https://github.com/tajshaik24/DiaTweaks/wiki) has every page from the original's,
-  merged in daily, plus the fork's own. Settings' "Read more on the wiki" links go there.
+  merged in every 4 hours, plus the fork's own. Settings' "Read more on the wiki" links go there.
 - **Same settings** — the fork reads and writes the same settings as the original, so you can move between them
   and keep your tweaks. The original ignores the fork's three tweaks.
 
