@@ -1,3 +1,19 @@
+JOBS ?= $(shell sysctl -n hw.ncpu 2>/dev/null || echo 4)
+# With ccache installed, clang goes through it here as it does in CI (scripts/ci-clang), so a fresh worktree or a
+# clean build reuses every object compiled before with the same input. CCACHE=0 turns it off.
+ifneq ($(CCACHE),0)
+ifneq ($(shell command -v ccache 2>/dev/null),)
+ifeq ($(CI_CLANG_REAL),)
+export CI_CLANG_REAL := $(shell xcrun -f clang)
+export CCACHE_NOHASHDIR := 1
+export CCACHE_BASEDIR := $(CURDIR)
+CCBIN := $(CURDIR)/build/ccbin
+export PATH := $(CCBIN):$(PATH)
+$(shell mkdir -p $(CCBIN) && ln -sf $(CURDIR)/scripts/ci-clang $(CCBIN)/clang)
+endif
+endif
+endif
+
 CFLAGS := -arch arm64 -mmacosx-version-min=14.0 -fobjc-arc -O2 -Wall -Wextra -Wno-unused-parameter -Itweaks
 DYLIB_M := $(shell find src/dylib -name '*.m')
 DYLIB_OBJS := $(patsubst src/dylib/%.m,build/obj/%.o,$(DYLIB_M))
@@ -112,6 +128,15 @@ build/pause: tests/pause.m src/dylib/SafeMode/SafeMode.m src/dylib/StdPatch/Patc
 
 build/menu-guard: tests/menu-guard.m src/dylib/StdPatch/MenuGuard.m src/dylib/StdPatch/Hook.m $(wildcard src/dylib/StdPatch/*.h) | build
 	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -o $@ $<
+
+# make check builds every program its checks run first, in parallel, then runs the checks one at a time: some
+# share settings and the test Dia. The list is read from the check lines below, so a new check needs nothing here.
+CHECK_PROGRAMS = $(sort $(filter build/%,$(shell sed -n 's/^check[a-z0-9-]*: *//p' $(firstword $(MAKEFILE_LIST)))))
+check-programs:
+	@$(MAKE) --no-print-directory -j$(JOBS) $(CHECK_PROGRAMS)
+
+check: check-programs
+.PHONY: check-programs
 
 check-clean-test-prefs:
 	scripts/clean-test-prefs

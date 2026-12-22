@@ -1,5 +1,5 @@
 #!/bin/bash
-# CI only: stands in for `clang` on PATH so builds go through ccache. The Makefile compiles and links most test
+# Stands in for `clang` on PATH so builds go through ccache: in CI, and in local builds when ccache is installed (see the Makefile). The Makefile compiles and links most test
 # programs in one call, which ccache never caches, so such a call is split here: each source compiles to an object
 # through ccache, then the objects link with the same flags. Every other call goes to ccache unchanged.
 # ccache hashes each source and everything it includes, so an object is only reused for identical input.

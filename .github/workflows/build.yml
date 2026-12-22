@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-cache
-      - run: make
+      - run: make -j"$(sysctl -n hw.ncpu)"
       - run: make check
       - run: scripts/cargo test --manifest-path cli/Cargo.toml
       # The wiki goes live after the code it documents merges (and the original's pages reach the fork's wiki a day
