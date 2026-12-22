@@ -216,6 +216,8 @@ int main(void) {
         expect([logAfterHandoff containsString:@"uninstall --wait"] && ![logAfterHandoff containsString:@"apply --wait"],
                @"DPInstallOnQuit and duplicate handoff do not spawn racing apply after DPHandOffAndQuit uninstall");
 
+        // The download above starts one more check after it ends; let it finish so it can't answer for the stub below.
+        pumpUntil(^BOOL { return !updates.checking; }, 5);
         writeStubCLI(cli, @"#!/bin/sh\nprintf '{\"dia\":null,\"tweaks\":{\"installed\":\"v1.1.9\",\"latest\":\"v1.2.0\",\"size\":10,\"staged\":null,\"available\":true,\"releaseNotes\":\"\",\"error\":null}}'\n");
         checked = NO;
         [updates check:^{ checked = YES; }];
@@ -524,6 +526,32 @@ int main(void) {
         pumpUntil(childGone, 3);
         expect(childGone(), @"installing on quit stops a running download");
         pumpUntil(idle, 5);
+
+        // Downloading again right after Cancel starts a new download once the cancelled one has ended.
+        forgetChild();
+        DPHandedOff = NO;
+        [@"" writeToFile:logFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [updates download:DPDia then:nil];
+        pumpUntil(childStarted, 5);
+        pid_t first = child;
+        [updates cancelDownload:DPDia];
+        [updates download:DPDia then:nil];
+        forgetChild();
+        pumpUntil(^BOOL { return childStarted() && child != first; }, 5);
+        expect(child && child != first && countInvocations(logFile, @"update") == 2 && [updates downloading:DPDia],
+               @"a download asked for while a cancelled one ends starts again afterwards");
+        [updates cancelDownload:DPDia];
+        pumpUntil(idle, 5);
+
+        // A quit Dia cancels (this test's terminate never quits) hands the buttons back once diapatch has given up.
+        DPHandedOff = NO;
+        NSTimeInterval giveUp = DPQuitGiveUp;
+        DPQuitGiveUp = 0.3;
+        [updates installAndRelaunch:@[ DPTweaks ]];
+        expect(DPHandedOff && updates.installing, @"installing hands off to diapatch");
+        pumpUntil(^BOOL { return !DPHandedOff; }, 3);
+        expect(!DPHandedOff && !updates.installing, @"a cancelled quit ends the install so it can be tried again");
+        DPQuitGiveUp = giveUp;
 
         // A release newer than the cached list is fetched again.
         __block int fetches = 0;

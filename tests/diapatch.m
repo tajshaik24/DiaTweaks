@@ -754,6 +754,15 @@ static void markDownloaded(NSString *path) {
     setxattr(path.fileSystemRepresentation, "com.apple.quarantine", mark, strlen(mark), 0, XATTR_NOFOLLOW);
 }
 
+static void testQuitCancelled(void) {
+    NSTask *dia = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/bin/sleep"] arguments:@[ @"30" ] error:NULL terminationHandler:nil];
+    expect(quitCancelled(dia.processIdentifier), @"a Dia that is still running after the wait counts as a cancelled quit");
+    [dia terminate];
+    [dia waitUntilExit];
+    expect(!quitCancelled(dia.processIdentifier), @"a Dia that quit doesn't");
+    expect(!quitCancelled(0), @"nor does a run that waited for no Dia");
+}
+
 static void testQuarantine(NSString *dir) {
     NSFileManager *files = NSFileManager.defaultManager;
     NSString *tree = [dir stringByAppendingPathComponent:@"quarantine/DiaPatches"];
@@ -917,6 +926,7 @@ int main(void) {
         testRegistersAfterSwap(dir);
         testQueuedRunKeepsItsOwnProgress(dir);
         testRemembersOnlyUnpatchableBuilds(dir);
+        testQuitCancelled();
         testQuarantine(dir);
         testPurgeRemovesCachesAndPreservesUserLocalTweaks(dir);
         removeTree(dir);

@@ -326,6 +326,9 @@ static void waitForQuit(pid_t pid) {
     }
 }
 
+// Dia can cancel its own quit (a page's "Leave site?" prompt), and then nothing may change under it.
+static BOOL quitCancelled(pid_t pid) { return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM); }
+
 static BOOL malformed(NSString *path) { return unpatchable(@"%@ has malformed load commands", path); }
 
 static int writeAt(int fd, const void *bytes, size_t size, off_t offset) {
@@ -1610,6 +1613,11 @@ int main(int argc, const char *argv[]) {
             return ok ? 0 : 1;
         }
         if (pid) waitForQuit(pid);
+        if (quitCancelled(pid)) {
+            fail(@"Dia didn't quit, so nothing was installed. Try again from Dia's Settings.");
+            [gProgress fail:gFailure];
+            return 1;
+        }
         lockRun();
         capLog();
         removeSetAside();

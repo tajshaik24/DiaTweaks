@@ -136,10 +136,25 @@ void DPRunCLI(NSArray<NSString *> *args, void (^completion)(NSString *output)) {
     DPRunCLIReporting(args, ^(NSString *output, NSString *reason) { if (completion) completion(output); });
 }
 
+@interface DPUpdates (QuitCancelled)
+- (void)quitCancelled;
+@end
+
+// diapatch waits a minute for Dia to quit and then installs nothing. Dia can cancel its quit (a page's "Leave site?"
+// prompt), so if Dia is still here a little after that, the handoff is over and the buttons have to work again.
+static NSTimeInterval DPQuitGiveUp = 65;
+static NSUInteger DPHandOffs;
+
 void DPHandOffAndQuit(NSArray<NSString *> *args) {
     if (DPHandedOff) return;
     if (!DPLaunchCLI([args arrayByAddingObjectsFromArray:@[@"--wait", @(getpid()).stringValue, @"--relaunch"]])) return;
     DPHandedOff = YES;
+    NSUInteger handOff = ++DPHandOffs;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(DPQuitGiveUp * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (handOff != DPHandOffs || !DPHandedOff) return;
+        DPHandedOff = NO;
+        [DPUpdates.shared quitCancelled];
+    });
     [NSApp terminate:nil];
 }
 
@@ -148,6 +163,8 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
     NSMutableDictionary<NSString *, NSTask *> *_tasks;
     NSMutableSet<NSString *> *_cancelled;
     NSMutableDictionary<NSString *, NSMutableArray *> *_whenDownloaded;
+    // Downloads asked for while a cancelled one was still ending; they start once it has.
+    NSMutableDictionary<NSString *, NSMutableArray *> *_afterCancel;
     NSMutableArray *_checked, *_recheck;
     BOOL _freshNext;
     NSMutableDictionary<NSString *, NSString *> *_failed;
@@ -168,6 +185,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _whenDownloaded = [NSMutableDictionary new];
+    _afterCancel = [NSMutableDictionary new];
     _checked = [NSMutableArray new];
     _recheck = [NSMutableArray new];
     _failed = [NSMutableDictionary new];
@@ -319,6 +337,12 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 }
 
 - (void)download:(NSString *)part then:(void (^)(void))done {
+    // Joining a cancelled download that hasn't ended yet would only hear that it stopped.
+    if (_whenDownloaded[part] && [_cancelled containsObject:part]) {
+        if (!_afterCancel[part]) _afterCancel[part] = [NSMutableArray new];
+        [_afterCancel[part] addObject:done ? [done copy] : NSNull.null];
+        return;
+    }
     if (_whenDownloaded[part]) {
         if (done) [_whenDownloaded[part] addObject:[done copy]];
         return;
@@ -342,6 +366,9 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
         [self->_cancelled removeObject:part];
         if (!output && !cancelled) self->_failed[part] = reason ?: @"";
         [self finishDownload:part];
+        NSArray *again = self->_afterCancel[part];
+        [self->_afterCancel removeObjectForKey:part];
+        for (id block in again) [self download:part then:block == NSNull.null ? nil : block];
     });
 }
 
@@ -365,6 +392,11 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
 }
 
 - (BOOL)installing { return _installing; }
+
+- (void)quitCancelled {
+    _installing = NO;
+    [self changed];
+}
 
 - (BOOL)skipped:(NSString *)part {
     id latest = DPUpdateEntry(self.found, part)[@"latest"];
