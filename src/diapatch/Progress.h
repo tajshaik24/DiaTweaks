@@ -9,8 +9,13 @@
 //    "state":"running|done|failed", "result":"…", "error":"…"}
 //
 // Every write goes to a temporary file that is renamed over progress.json, so a reader never sees half a file.
+//
+// A run with a progress window also writes progress-<run>.json, which only it touches, and its window reads that one,
+// so another run taking over progress.json can't change what the window shows.
 
 extern NSString *const kProgressFile;
+// The file only the run with this ID writes.
+NSString *RunProgressFile(NSString *runID);
 
 @interface RunProgress : NSObject
 // steps: @[ @[ id, title, doing ], … ]
@@ -19,6 +24,11 @@ extern NSString *const kProgressFile;
 @property(nonatomic, readonly) NSDictionary *snapshot;
 // Prints a line for each step and for every tenth of a download.
 @property(nonatomic, copy) void (^echo)(NSString *line);
+// A second file every write also goes to. Set it before begin.
+@property(nonatomic, copy) NSString *ownPath;
+// While waiting for another run to finish, only ownPath is written, with "queued" set; progress.json is the other run's.
+// Ending the wait restarts "started", so the wait doesn't count against the run's time limit.
+- (void)queue:(BOOL)queued;
 // Starts the run with its first step active.
 - (void)begin;
 // Makes this step active and marks the steps before it done. A step this run doesn't have is ignored.

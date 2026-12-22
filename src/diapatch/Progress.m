@@ -4,6 +4,8 @@
 NSString *const kProgressFile = @"progress.json";
 const NSTimeInterval kProgressStall = 60;
 
+NSString *RunProgressFile(NSString *runID) { return [NSString stringWithFormat:@"progress-%@.json", runID]; }
+
 @implementation RunProgress {
     NSString *_path;
     NSMutableDictionary *_state;
@@ -47,9 +49,23 @@ const NSTimeInterval kProgressStall = 60;
     _state[@"updated"] = @(NSDate.date.timeIntervalSince1970);
     _written = CFAbsoluteTimeGetCurrent();
     NSData *data = [NSJSONSerialization dataWithJSONObject:_state options:0 error:NULL];
-    NSString *temporary = [_path stringByAppendingFormat:@".%d.tmp", getpid()];
-    if ([data writeToFile:temporary options:0 error:NULL] && rename(temporary.fileSystemRepresentation, _path.fileSystemRepresentation) != 0)
+    if (![_state[@"queued"] boolValue]) [self write:data to:_path];
+    if (_ownPath) [self write:data to:_ownPath];
+}
+
+- (void)write:(NSData *)data to:(NSString *)path {
+    NSString *temporary = [path stringByAppendingFormat:@".%d.tmp", getpid()];
+    if ([data writeToFile:temporary options:0 error:NULL] && rename(temporary.fileSystemRepresentation, path.fileSystemRepresentation) != 0)
         [NSFileManager.defaultManager removeItemAtPath:temporary error:NULL];
+}
+
+- (void)queue:(BOOL)queued {
+    @synchronized(self) {
+        if (![_state[@"state"] isEqual:@"running"]) return;
+        _state[@"queued"] = queued ? @YES : nil;
+        if (!queued) _state[@"started"] = @(NSDate.date.timeIntervalSince1970);
+        [self write];
+    }
 }
 
 - (void)begin {
@@ -143,6 +159,8 @@ const NSTimeInterval kProgressStall = 60;
     if (![progress[@"state"] isEqual:@"running"]) return nil;
     int pid = [progress[@"pid"] intValue];
     if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) return @"The update stopped before it finished.";
+    // A queued run is blocked on the other one, so only its process says whether it is still there.
+    if ([progress[@"queued"] boolValue]) return nil;
     NSTimeInterval updated = [progress[@"updated"] doubleValue];
     if (updated > 0 && [now timeIntervalSince1970] - updated > kProgressStall) return @"The update hasn’t made progress for a minute.";
     return nil;
@@ -167,10 +185,11 @@ const NSTimeInterval kProgressStall = 60;
     else if ([state isEqual:@"failed"]) problem = [progress[@"error"] isKindOfClass:NSString.class] ? progress[@"error"] : @"Something went wrong.";
     if (problem) headline = @"The update didn’t finish";
     else if ([state isEqual:@"done"]) headline = @"Done";
+    else if ([progress[@"queued"] boolValue]) headline = @"Waiting for another update…";
     else headline = [NSString stringWithFormat:@"%@…", active[@"doing"] ?: @"Working"];
     double fraction = [progress[@"fraction"] doubleValue];
     long long total = [progress[@"bytesTotal"] longLongValue];
-    if (!problem && [state isEqual:@"running"]) {
+    if (!problem && [state isEqual:@"running"] && ![progress[@"queued"] boolValue]) {
         if (total > 0) detail = [NSString stringWithFormat:@"%@ of %@", [self bytes:[progress[@"bytesDone"] longLongValue]], [self bytes:total]];
         else if ([progress[@"bytesDone"] longLongValue] > 0) detail = [self bytes:[progress[@"bytesDone"] longLongValue]];
         else if (active) detail = [NSString stringWithFormat:@"Step %lu of %lu", (unsigned long)[steps indexOfObject:active] + 1, (unsigned long)steps.count];

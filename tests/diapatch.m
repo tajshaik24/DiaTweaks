@@ -653,6 +653,59 @@ static void testRememberedDia(NSString *dir) {
     expect(![findDia() isEqual:own], @"a Dia that has since moved isn't used");
 }
 
+static void testQueuedRunKeepsItsOwnProgress(NSString *dir) {
+    gHome = [dir stringByAppendingPathComponent:@"queue-home"];
+    makeDir(gHome);
+    NSArray *steps = @[ @[ @"wait", @"Quit Dia", @"Waiting for Dia to quit" ], @[ @"install", @"Install", @"Installing update" ] ];
+    NSString *shared = inHome(kProgressFile), *log = inHome(@"diapatch.log");
+    gProgress = [[RunProgress alloc] initWithPath:shared command:@"apply" title:@"Updating Dia" steps:steps];
+    NSString *own = inHome(RunProgressFile(gProgress.runID));
+    gProgress.ownPath = own;
+    [gProgress begin];
+    expect([[RunProgress read:own][@"run"] isEqual:gProgress.runID], @"a run with a window writes its own file");
+
+    RunProgress *other = [[RunProgress alloc] initWithPath:shared command:@"update" title:@"Updating Dia" steps:steps];
+    [other begin];
+    gLog = fopen(log.fileSystemRepresentation, "ae");
+    int held = open(log.fileSystemRepresentation, O_RDONLY);
+    expect(held >= 0 && flock(held, LOCK_EX) == 0, @"another run holds the lock");
+    __block NSDictionary *queuedOwn, *queuedShared;
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [other finish:@"other finished"];
+        queuedOwn = [RunProgress read:own];
+        queuedShared = [RunProgress read:shared];
+        flock(held, LOCK_UN);
+        dispatch_semaphore_signal(finished);
+    });
+    lockRun();
+    dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+    expect([queuedOwn[@"run"] isEqual:gProgress.runID] && [queuedOwn[@"state"] isEqual:@"running"] && [queuedOwn[@"queued"] boolValue],
+           @"the waiting run's window doesn't see the other run finish");
+    expect([queuedShared[@"run"] isEqual:other.runID], @"the running run keeps progress.json");
+    NSDate *later = [NSDate dateWithTimeIntervalSinceNow:2 * kProgressStall];
+    NSDictionary *view = [RunProgress presentation:queuedOwn now:later];
+    expect(!view[@"problem"] && [view[@"headline"] isEqual:@"Waiting for another update…"], @"a long wait isn't a stall");
+    NSDictionary *resumed = [RunProgress read:shared];
+    expect([resumed[@"run"] isEqual:gProgress.runID] && !resumed[@"queued"], @"the run takes progress.json back once it has the lock");
+
+    [gProgress fail:@"no room"];
+    [[[RunProgress alloc] initWithPath:shared command:@"update" title:@"Updating Dia" steps:steps] begin];
+    expect([[RunProgress read:own][@"error"] isEqual:@"no room"], @"a later run can't hide this run's failure from its window");
+
+    close(held);
+    fclose(gLog);
+    gLog = NULL;
+    gProgress = nil;
+
+    removeOldRunFiles();
+    expect(exists(own), @"a recent run's file is kept");
+    [NSFileManager.defaultManager setAttributes:@{ NSFileModificationDate : [NSDate dateWithTimeIntervalSinceNow:-2 * 24 * 60 * 60] }
+                                   ofItemAtPath:own error:NULL];
+    removeOldRunFiles();
+    expect(!exists(own) && exists(shared), @"a left-behind run file is removed, progress.json isn't");
+}
+
 static void testRemembersOnlyUnpatchableBuilds(NSString *dir) {
     gHome = [dir stringByAppendingPathComponent:@"unpatchable-home"];
     gCache = [dir stringByAppendingPathComponent:@"unpatchable-cache"];
@@ -809,7 +862,7 @@ static void testPurgeRemovesCachesAndPreservesUserLocalTweaks(NSString *dir) {
     gCache = [dir stringByAppendingPathComponent:@"purge-cache"];
     setenv("DIATWEAKS_LINK_DIR", [dir stringByAppendingPathComponent:@"purge-links"].fileSystemRepresentation, 1);
 
-    for (NSString *rel in @[ @DYLIB, @"local-state.json", @".cache/local/catalog.json", @".update-123/tmp", @"little-dia-abc/manifest.json" ])
+    for (NSString *rel in @[ @DYLIB, @"local-state.json", @"progress.json", @"progress-old.json", @".cache/local/catalog.json", @".update-123/tmp", @"little-dia-abc/manifest.json" ])
         touch(inHome(rel));
     for (NSString *rel in @[ @"feed.plist", @"tweaks.plist", @"local/catalog.json", @"local/Foo.dylib", @"previews/a.mp4", @"download/x", @"release/y" ])
         touch([gCache stringByAppendingPathComponent:rel]);
@@ -862,6 +915,7 @@ int main(void) {
         testShield();
         testRememberedDia(dir);
         testRegistersAfterSwap(dir);
+        testQueuedRunKeepsItsOwnProgress(dir);
         testRemembersOnlyUnpatchableBuilds(dir);
         testQuarantine(dir);
         testPurgeRemovesCachesAndPreservesUserLocalTweaks(dir);

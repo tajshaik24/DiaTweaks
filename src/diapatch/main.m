@@ -1251,7 +1251,7 @@ static BOOL purge(void) {
                               @"methods.txt", @"views.txt", @"layout-loops.txt", @"source-dir", @"dia-app" ])
         if (!discard(inHome(name))) return NO;
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:gHome error:NULL])
-        if (([name hasPrefix:@".update-"] || [name hasPrefix:@"little-dia-"]) && !removeTree(inHome(name))) return NO;
+        if (([name hasPrefix:@".update-"] || [name hasPrefix:@"little-dia-"] || [name hasPrefix:@"progress"]) && !removeTree(inHome(name))) return NO;
     removeSetAside();
     for (NSString *name in @[ @"download", @"release", @"previews", @"feed.plist", @"tweaks.plist", @"local" ])
         if (!removeTree([gCache stringByAppendingPathComponent:name])) return NO;
@@ -1379,7 +1379,7 @@ static const char kUsage[] =
     "                   put the official Dia back; --purge also deletes DiaPatches' files and the diatweaks command\n"
     "  status [--json]  official, installed, staged and offered versions, the update channel, and whether files carry the download mark\n"
     "  window [--run ID] [--failures-only]\n"
-    "                   show a small window that follows the current run's progress.json until Dia is back;\n"
+    "                   show a small window that follows that run (or progress.json) until Dia is back;\n"
     "                   apply and install start it for --window, or only if the run fails for --window-on-failure\n"
     "  local [list|build [NAME...]|doctor]\n"
     "                   list, compile or check the tweaks in DiaPatches/local\n"
@@ -1478,6 +1478,25 @@ static NSArray<NSArray<NSString *> *> *stepsFor(NSString *command, NSSet<NSStrin
     return steps;
 }
 
+// The log's inode is the lock: one run changes Dia at a time.
+static void lockRun(void) {
+    if (flock(fileno(gLog), LOCK_EX | LOCK_NB) == 0) return;
+    if (errno == EWOULDBLOCK) say(@"waiting for another diapatch run to finish");
+    [gProgress queue:YES];
+    while (flock(fileno(gLog), LOCK_EX) != 0 && errno == EINTR) {}
+    [gProgress queue:NO];
+}
+
+// A window removes its run's file as it closes; this catches the ones whose window never did.
+static void removeOldRunFiles(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    for (NSString *name in [files contentsOfDirectoryAtPath:gHome error:nil]) {
+        if (![name hasPrefix:@"progress-"]) continue;
+        NSDate *changed = [files attributesOfItemAtPath:inHome(name) error:NULL].fileModificationDate;
+        if (-changed.timeIntervalSinceNow > 24 * 60 * 60) removeQuietly(inHome(name));
+    }
+}
+
 // Walks a run's steps with pauses and changes nothing, so the progress UI can be checked without installing.
 // DIAPATCH_DRY_RUN_PACE is the seconds each step takes; DIAPATCH_DRY_RUN_FAIL names a step to fail in.
 static BOOL dryRun(NSArray<NSArray<NSString *> *> *steps) {
@@ -1534,11 +1553,10 @@ int main(int argc, const char *argv[]) {
         if ([command isEqualToString:@"window"]) {
             NSString *run = nil;
             for (int i = 2; i < argc; i++)
-                if (!strcmp(argv[i], "--run") && i + 1 < argc) run = @(argv[++i]);
+                if (!strcmp(argv[i], "--run") && i + 1 < argc) run = [[NSUUID alloc] initWithUUIDString:@(argv[++i])].UUIDString;
             BOOL failuresOnly = NO;
             for (int i = 2; i < argc; i++) failuresOnly |= !strcmp(argv[i], "--failures-only");
-            (void)run;
-            return RunProgressWindow(gHome, gApp, failuresOnly, ^BOOL { return appRunning(); });
+            return RunProgressWindow(gHome, gApp, run, failuresOnly, ^BOOL { return appRunning(); });
         }
         NSArray<NSString *> *allowed = @{
             @"install" : @[ @"--relaunch", @"--window", @"--window-on-failure", @"--progress", @"--dry-run" ], @"build" : @[ @"--progress", @"--dry-run" ],
@@ -1580,8 +1598,10 @@ int main(int argc, const char *argv[]) {
             steps = stepsFor(command, flags, pid > 0 || appRunning(), &title);
             gProgress = [[RunProgress alloc] initWithPath:inHome(kProgressFile) command:command title:title steps:steps];
             if ([flags containsObject:@"--progress"]) gProgress.echo = ^(NSString *line) { puts(line.UTF8String); fflush(stdout); };
+            BOOL window = [flags containsObject:@"--window"] || [flags containsObject:@"--window-on-failure"];
+            if (window) gProgress.ownPath = inHome(RunProgressFile(gProgress.runID));
             [gProgress begin];
-            if ([flags containsObject:@"--window"] || [flags containsObject:@"--window-on-failure"]) openWindow(gProgress.runID, [flags containsObject:@"--window-on-failure"]);
+            if (window) openWindow(gProgress.runID, [flags containsObject:@"--window-on-failure"]);
         }
         if (dry) {
             BOOL ok = dryRun(steps);
@@ -1590,12 +1610,10 @@ int main(int argc, const char *argv[]) {
             return ok ? 0 : 1;
         }
         if (pid) waitForQuit(pid);
-        if (flock(fileno(gLog), LOCK_EX | LOCK_NB) != 0) {
-            if (errno == EWOULDBLOCK) say(@"waiting for another diapatch run to finish");
-            while (flock(fileno(gLog), LOCK_EX) != 0 && errno == EINTR) {}
-        }
+        lockRun();
         capLog();
         removeSetAside();
+        removeOldRunFiles();
         emptyTrash();
         BOOL ok = runCommand(command, flags);
         BOOL reopened = YES;
