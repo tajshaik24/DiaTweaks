@@ -60,6 +60,7 @@
 #define DPDiaWebContents        "ArcWebContents"
 #define DPDiaPageContentExtraction "ArcBrowserContextPageContentExtraction"
 #define DPDiaAttachmentCell   "_TtC11Attachments18AttachmentCellView"
+#define DPDiaAttachmentList   "_TtC11Attachments24AttachmentCollectionView"
 #define DPDiaAssistantSidebar   "_TtC6Window30AssistantSidebarViewController"
 #define DPDiaAssistantSidebarLayout "_TtC6Window33AssistantSidebarLayoutCoordinator"
 #define DPDiaNavigationController "ArcWebContentsNavigationController"
@@ -92,6 +93,7 @@
 #define DPDiaSuggestionTitle    "_TtC15BoostCommandBar19SuggestionTitleView"
 #define DPDiaSuggestionsTable   "_TtCC15BoostCommandBar15SuggestionsViewP33_086B7AAC03146EB344074D77152861FE9TableView"
 #define DPDiaCommandBarToolbar  "_TtC15BoostCommandBar11ToolbarView"
+#define DPDiaCommandBarResponseGroup "_TtC15BoostCommandBar24ResponseCommandGroupView"
 #define DPDiaCommandBarButton   "_TtC15BoostCommandBar13ToolbarButton"
 #define DPDiaTabView            "_TtC5TabUI7TabView"
 #define DPDiaTabBackground      "TabUI.TabBackgroundView"
@@ -121,6 +123,7 @@
 #define DPDiaAppConfiguration   "ArcBrowserApplicationConfiguration"
 #define DPDiaRenderWidget       "RenderWidgetHostViewCocoa"
 #define DPDiaWebContentsConfiguration "ArcWebContentsConfiguration"
+#define DPDiaWebContentsNavigationController "ArcWebContentsNavigationController"
 #define DPDiaWebContent         "_TtC3ADK18WebContentChromium"  // A Swift class: look it up after launch.
 #define DPDiaTabList            "_TtC7TabList11TabListView"
 #define DPDiaTabListSeparator   "_TtC7TabList20TabListSeparatorView"

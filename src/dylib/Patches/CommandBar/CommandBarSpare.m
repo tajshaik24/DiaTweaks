@@ -135,11 +135,14 @@ BOOL DPParkSpare(DPCommandBarOverlay *overlay) {
     NSWindow *window = overlay.host;
     NSString *tabID = DPTabID(overlay.openedTab);
     if (!window || !DPSparesOn() || !overlay.returnTab || DPGet(window, &DPSpareKey) || !DPHiddenTab(tabID) || DPHasStrip(window)) return NO;
+    if (DPFindView(overlay.panel, ^BOOL(NSView *v) { return DPIsKind(v, DPDiaAttachmentList) && !v.isHiddenOrHasHiddenAncestor && NSHeight(v.frame) > 0; }))
+        return NO;
     id scriptWindow = DPScriptWindow(window);
     if (!DPScriptTabIn(scriptWindow, tabID) || !DPScriptTabIn(scriptWindow, DPTabID(overlay.returnTab))) return NO;
     DPStopWatching(overlay);
     DPRemoveShade(overlay);
     overlay.hidden = YES;
+    overlay.alphaValue = 1;
     // Clear now so Dia shrinks suggestions out of sight rather than on reopen.
     NSTextView *text = DPBarText(overlay);
     if (!DPCommandBarKeepText.on && text.string.length) [text insertText:@"" replacementRange:NSMakeRange(0, text.string.length)];

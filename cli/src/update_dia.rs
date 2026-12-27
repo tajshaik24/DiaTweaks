@@ -152,7 +152,9 @@ fn install(env: &Env, ui: &Ui, diapatch: &Diapatch, ready: &str) -> Result<()> {
         ui.done(format_args!("Dia {ready} is installed."));
     } else {
         spinner.stop(format_args!("Installed Dia {ready}"));
-        ui.done(format_args!("Dia {ready} is installed. Open Dia to use it."));
+        ui.done(format_args!(
+            "Dia {ready} is installed. Open Dia to use it."
+        ));
     }
     Ok(())
 }

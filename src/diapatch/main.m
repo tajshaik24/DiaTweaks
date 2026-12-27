@@ -529,6 +529,28 @@ static BOOL unstage(void) { return discard(gStaged) && removeTree(gReady); }
 
 static BOOL unquarantine(NSString *path);
 
+// Spotlight lists apps in any folder it indexes, and macOS then offers them as default browsers, even once Dia is deleted.
+// It skips folders named .noindex. The old name stays as a link, for the dylib and other versions of diapatch.
+static void hideFromSpotlight(NSString *name) {
+    NSString *folder = inHome(name), *hidden = [folder stringByAppendingString:@".noindex"];
+    NSString *target = [NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:folder error:NULL];
+    if (target && ![target isEqual:hidden.lastPathComponent]) return;
+    if (!target && exists(folder)) {
+        for (NSString *app in @[ @"Dia.app", @"Headless.app" ]) DPForgetApp([folder stringByAppendingPathComponent:app]);
+        if (!discard(hidden)) return;
+        if (rename(folder.fileSystemRepresentation, hidden.fileSystemRepresentation) != 0) {
+            note(@"cannot hide %@ from Spotlight: %s", folder, strerror(errno));
+            return;
+        }
+    }
+    if (!makeDir(hidden) || target) return;
+    if (symlink(hidden.lastPathComponent.fileSystemRepresentation, folder.fileSystemRepresentation) != 0) note(@"cannot link %@: %s", folder, strerror(errno));
+}
+
+static void hideCopies(void) {
+    for (NSString *name in @[ @"pristine", @"staged" ]) hideFromSpotlight(name);
+}
+
 static BOOL switchIcon(void) {
     NSString *problem = DPSwitchIcon(gApp, gHome);
     if (isPatched(gApp)) unquarantine(gApp);  // under Dia, the icon files and the new signature are written quarantined
@@ -1251,7 +1273,7 @@ static BOOL purge(void) {
         if (!removeTree(link)) return NO;
         say(@"deleted %@", link);
     }
-    for (NSString *name in @[ @"bin", @DYLIB, @"patches.json", @"release.plist", @"pristine", @"staged", @"identity", @"diapatch.log", @"diapatch.old.log", @"safe-mode.plist", @"paused",
+    for (NSString *name in @[ @"bin", @DYLIB, @"patches.json", @"release.plist", @"pristine", @"staged", @"pristine.noindex", @"staged.noindex", @"identity", @"diapatch.log", @"diapatch.old.log", @"safe-mode.plist", @"paused",
                               @".diatweaks.lock", @".incoming", @".cache", @"icons", @"app-icons", @"passwords-helper", @"passwords.sock", @"onepassword.sock", @"passwords-launch",
                               @"passkey-helper", @"passkey-helper.lock", @"passkeys-extension", @"unpatchable.plist", @"local-state.json",
                               @"methods.txt", @"views.txt", @"layout-loops.txt", @"source-dir", @"dia-app" ])
@@ -1555,7 +1577,11 @@ int main(int argc, const char *argv[]) {
             fputs("Don't run diapatch with sudo — it manages your own Dia and settings. Run it as yourself.\n", stderr);
             return 1;
         }
-        if ([command isEqualToString:@"local"]) return localCommand(argc, argv) ? 0 : 1;
+        if ([command isEqualToString:@"local"]) {
+            // An update runs this from the new diapatch while it holds the lock, so existing installs change over right away.
+            if (argc > 2 && !strcmp(argv[2], "adopt")) hideCopies();
+            return localCommand(argc, argv) ? 0 : 1;
+        }
         if ([command isEqualToString:@"window"]) {
             NSString *run = nil;
             for (int i = 2; i < argc; i++)
@@ -1626,6 +1652,7 @@ int main(int argc, const char *argv[]) {
         removeSetAside();
         removeOldRunFiles();
         emptyTrash();
+        hideCopies();
         BOOL ok = runCommand(command, flags);
         BOOL reopened = YES;
         // open sometimes fails with -600 right after Dia quits itself.

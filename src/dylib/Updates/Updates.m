@@ -39,18 +39,19 @@ static NSTask *DPCLITask(NSArray<NSString *> *args) {
     return task;
 }
 
-static BOOL DPLaunchCLIWithEnvironment(NSArray<NSString *> *args, NSDictionary<NSString *, NSString *> *environment) {
+static BOOL DPLaunchCLIWithEnvironment(NSArray<NSString *> *args, NSDictionary<NSString *, NSString *> *environment, void (^ended)(void)) {
     NSTask *task = DPCLITask(args);
     if (environment) {
         NSMutableDictionary *merged = [NSProcessInfo.processInfo.environment mutableCopy];
         [merged addEntriesFromDictionary:environment];
         task.environment = merged;
     }
+    if (ended) task.terminationHandler = ^(NSTask *_) { dispatch_async(dispatch_get_main_queue(), ended); };
     task.standardOutput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
     return [task launchAndReturnError:nil];
 }
 
-static BOOL DPLaunchCLI(NSArray<NSString *> *args) { return DPLaunchCLIWithEnvironment(args, nil); }
+static BOOL DPLaunchCLI(NSArray<NSString *> *args, void (^ended)(void)) { return DPLaunchCLIWithEnvironment(args, nil, ended); }
 
 static NSString *DPBytes(double count) {
     if (count < 1e6) return [NSString stringWithFormat:@"%.0f KB", count / 1e3];
@@ -147,14 +148,17 @@ static NSUInteger DPHandOffs;
 
 void DPHandOffAndQuit(NSArray<NSString *> *args) {
     if (DPHandedOff) return;
-    if (!DPLaunchCLI([args arrayByAddingObjectsFromArray:@[@"--wait", @(getpid()).stringValue, @"--relaunch"]])) return;
-    DPHandedOff = YES;
-    NSUInteger handOff = ++DPHandOffs;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(DPQuitGiveUp * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    NSUInteger handOff = DPHandOffs + 1;
+    void (^cancelled)(void) = ^{
         if (handOff != DPHandOffs || !DPHandedOff) return;
         DPHandedOff = NO;
         [DPUpdates.shared quitCancelled];
-    });
+    };
+    // The helper outlives a Dia that quits, so if it ends first, Dia cancelled the quit and may try again.
+    if (!DPLaunchCLI([args arrayByAddingObjectsFromArray:@[@"--wait", @(getpid()).stringValue, @"--relaunch"]], cancelled)) return;
+    DPHandedOff = YES;
+    DPHandOffs = handOff;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(DPQuitGiveUp * NSEC_PER_SEC)), dispatch_get_main_queue(), cancelled);
     [NSApp terminate:nil];
 }
 
@@ -462,7 +466,7 @@ void DPHandOffAndQuit(NSArray<NSString *> *args) {
     else {
         // A pretended install only walks the steps: Dia stays open and nothing changes.
         if (pretended) DPLaunchCLIWithEnvironment(@[@"apply", @"--dry-run", @"--relaunch", @"--window"],
-                                                  _pretendFailure ? @{ @"DIAPATCH_DRY_RUN_FAIL" : @"install" } : nil);
+                                                  _pretendFailure ? @{ @"DIAPATCH_DRY_RUN_FAIL" : @"install" } : nil, nil);
         [self changed];
     }
 }
@@ -493,7 +497,7 @@ static void DPInstallOnQuit(void) {
     if (tweaks) [args addObject:@"--tweaks"];
     // The person quit Dia on purpose and nothing reopens it, so a window only appears if the install fails.
     [args addObject:@"--window-on-failure"];
-    DPLaunchCLI(args);
+    DPLaunchCLI(args, nil);
 }
 
 @protocol DPSparkleUpdater <NSObject>

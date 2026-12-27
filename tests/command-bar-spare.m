@@ -492,6 +492,20 @@ int main(void) {
         CHECK(DPParkSpare(overPeekOverlay), "DPParkSpare succeeds over a visible Peek card");
         CHECK(winA.firstResponder == peekWeb, "DPParkSpare focuses visible Peek web view instead of covered tab");
         DPDropSpare(winA);
+
+        Class attachListCls = objc_allocateClassPair(NSView.class, DPDiaAttachmentList, 0);
+        objc_registerClassPair(attachListCls);
+        DPFakeTab *attachSpare = DPAddHiddenTab(winA, profA, @"attach-spare");
+        DPCommandBarOverlay *attachOverlay = DPMakeOverlay(winA, attachSpare, pageA);
+        NSView *attachPanel = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 182)];
+        NSView *attachList = [[attachListCls alloc] initWithFrame:NSMakeRect(0, 52, 500, 70)];
+        [attachPanel addSubview:attachList];
+        attachOverlay.panel = attachPanel;
+        [attachOverlay addSubview:attachPanel];
+        CHECK(!DPParkSpare(attachOverlay), "DPParkSpare refuses to park a bar holding a pasted attachment");
+        [attachList removeFromSuperview];
+        CHECK(DPParkSpare(attachOverlay), "DPParkSpare parks once the attachment is removed");
+        DPDropSpare(winA);
         [overPeekOverlay removeFromSuperview];
         peekCard.hidden = YES;
         winA.fakeResponder = webA;

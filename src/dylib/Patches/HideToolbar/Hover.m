@@ -162,6 +162,8 @@ static NSTimer *DPEase(CGFloat from, CGFloat to, void (^step)(CGFloat value, BOO
 - (void)setRevealed:(BOOL)revealed {
     if (_revealed == revealed) return;
     _revealed = revealed;
+    // Dia places toolbar buttons beside the corner's row but lays the toolbar out again only when it resizes.
+    if (revealed) self.bar.needsLayout = YES;
     [self.animation invalidate];
     __weak DPToolbarHover *weakSelf = self;
     self.animation = DPEase(self.progress, revealed, ^(CGFloat value, BOOL done) {

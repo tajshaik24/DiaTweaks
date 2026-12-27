@@ -552,6 +552,39 @@ static void testRegistersAfterSwap(NSString *dir) {
     unsetenv("DIATWEAKS_DOMAIN");
 }
 
+static void testHidesCopiesFromSpotlight(NSString *dir) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *log = [dir stringByAppendingPathComponent:@"hide-lsregister.log"];
+    gHome = [dir stringByAppendingPathComponent:@"hide-home"];
+    NSString *link = inHome(@"pristine"), *hidden = inHome(@"pristine.noindex"), *app = [link stringByAppendingPathComponent:@"Dia.app"];
+    BOOL (^linked)(void) = ^{ return [[files destinationOfSymbolicLinkAtPath:link error:NULL] isEqual:@"pristine.noindex"]; };
+    setenv("DIAPATCH_LSREGISTER_LOG", log.fileSystemRepresentation, 1);
+
+    expect(makeDir(app), @"an older install's copy is made");
+    hideCopies();
+    expect(linked() && exists([hidden stringByAppendingPathComponent:@"Dia.app"]) && exists(app), @"the copy moves to a .noindex folder and its old path still works");
+    NSArray<NSString *> *expected = @[ [@"-u " stringByAppendingString:app], [@"-u " stringByAppendingString:[link stringByAppendingPathComponent:@"Headless.app"]] ];
+    expect([lsregisterCalls(log) isEqual:expected], @"Launch Services forgets the copy before it moves");
+
+    removeTree(log);
+    hideCopies();
+    expect(linked() && exists(app) && !exists(log), @"hiding it again changes nothing");
+
+    removeTree(link);
+    hideCopies();
+    expect(linked() && exists(app), @"a missing link comes back without losing the copy");
+
+    removeTree(hidden);
+    hideCopies();
+    expect(linked() && makeDir(app), @"a missing folder comes back, so a new copy can be kept");
+
+    removeTree(link);
+    expect(makeDir(inHome(@"elsewhere")) && [files createSymbolicLinkAtPath:link withDestinationPath:@"elsewhere" error:NULL], @"the copy is linked somewhere else");
+    hideCopies();
+    expect([[files destinationOfSymbolicLinkAtPath:link error:NULL] isEqual:@"elsewhere"], @"someone's own link is left alone");
+    unsetenv("DIAPATCH_LSREGISTER_LOG");
+}
+
 static void testRootGuard(void) {
     unsetenv("DIAPATCH_ALLOW_ROOT");
     expect(refusesRoot(@"install", 0) && refusesRoot(@"apply", 0) && refusesRoot(@"local", 0), @"root can't change Dia or local tweaks");
@@ -925,6 +958,7 @@ int main(void) {
         testRememberedDia(dir);
         testRegistersAfterSwap(dir);
         testQueuedRunKeepsItsOwnProgress(dir);
+        testHidesCopiesFromSpotlight(dir);
         testRemembersOnlyUnpatchableBuilds(dir);
         testQuitCancelled();
         testQuarantine(dir);

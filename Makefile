@@ -354,8 +354,9 @@ build/command-bar-swap: tests/command-bar-swap.m tests/runloop.h src/dylib/Patch
 build/command-bar-spare: tests/command-bar-spare.m tests/runloop.h src/dylib/Patches/CommandBar/CommandBarSpare.m src/dylib/Patches/CommandBar/CommandBarSpareMaker.m src/dylib/Patches/CommandBar/HideTab.m src/dylib/Patches/CommandBar/HideTabButton.m $(S_BARTABS) src/dylib/Patches/CommandBar/CommandBarOverlay.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/CommandBar/Tabs.h $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
 	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/command-bar-spare.m $(S_BARTABS) $(S_HOOK) $(S_VIEWS)
 
-build/command-bar-lifecycle: tests/command-bar-lifecycle.m src/dylib/StdPatch/Shortcut.m src/dylib/Patches/CommandBar/CommandBar.m $(S_BARTABS) src/dylib/Patches/CommandBar/CommandBarOverlay.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/CommandBar/Tabs.h src/dylib/Patches/CommandBar/AutoPip.h src/dylib/Patches/CompactCommandBar/CompactCommandBar.h $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
-	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/command-bar-lifecycle.m src/dylib/StdPatch/Shortcut.m $(S_BARTABS) $(S_HOOK) $(S_VIEWS)
+S_BARNAV := $(call OBJSAN,src/dylib/Patches/CommandBar/Navigation.m)
+build/command-bar-lifecycle: tests/command-bar-lifecycle.m src/dylib/StdPatch/Shortcut.m tests/runloop.h src/dylib/Patches/CommandBar/CommandBar.m $(S_BARTABS) $(S_BARNAV) src/dylib/Patches/CommandBar/CommandBarOverlay.h src/dylib/Patches/CommandBar/HideTab.h src/dylib/Patches/CommandBar/Tabs.h src/dylib/Patches/CommandBar/AutoPip.h src/dylib/Patches/CompactCommandBar/CompactCommandBar.h $(S_HOOK) $(S_VIEWS) $(wildcard src/dylib/StdPatch/*.h) | build
+	clang $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/dylib -framework AppKit -framework QuartzCore -o $@ tests/command-bar-lifecycle.m src/dylib/StdPatch/Shortcut.m $(S_BARTABS) $(S_BARNAV) $(S_HOOK) $(S_VIEWS)
 
 SIDEBAR_GRAIN_DIR := src/dylib/Patches/SidebarGrain
 SIDEBAR_GRAIN := $(call OBJ,$(addprefix $(SIDEBAR_GRAIN_DIR)/,GrainView.m GrainAppearance.m GrainMaterial.m TextureMaterial.m TexturePatterns.m GrainSettings.m GrainControls.m GrainHosts.m GrainMenu.m) \
@@ -633,7 +634,7 @@ VIEW_REUSE_LAYOUT := $(call OBJSAN,$(wildcard src/dylib/Patches/EdgeToEdge/*.m) 
 build/view-reuse-layout: tests/view-reuse-layout.m tests/watchdog.h $(VIEW_REUSE_LAYOUT) $(wildcard src/dylib/StdPatch/*.h src/dylib/Patches/HideSetupSuggestions/*.h) | build
 	clang $(CFLAGS) $(SANITIZE) -Isrc/dylib -framework AppKit -framework QuartzCore -framework Metal -o $@ tests/view-reuse-layout.m $(VIEW_REUSE_LAYOUT)
 
-COMBINATORIAL := $(S_HOOK) $(S_VIEWS) $(S_APP) $(S_MESSAGES) $(S_BARTABS) \
+COMBINATORIAL := $(S_HOOK) $(S_VIEWS) $(S_APP) $(S_MESSAGES) $(S_BARTABS) $(S_BARNAV) \
 	$(call OBJSAN,src/dylib/StdPatch/Hide.m src/dylib/StdPatch/HideHosts.m src/dylib/StdPatch/Patch.m \
 	src/dylib/StdPatch/Shortcut.m src/dylib/StdPatch/Extensions.m src/dylib/StdPatch/Zoom.m \
 	src/dylib/Settings/Controls.m src/dylib/Settings/Items.m src/dylib/Settings/Overview.m \

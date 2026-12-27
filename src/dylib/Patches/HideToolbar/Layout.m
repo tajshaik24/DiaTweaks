@@ -65,7 +65,7 @@ BOOL DPWindowSidebarDocked(NSWindow *window) {
 // From 1.61 the lights sit in a corner view over the toolbar, so with the sidebar closed they fade with it.
 BOOL DPCornerFollowsToolbar(NSView *corner, NSView *bar) {
     NSWindow *window = corner.window;
-    if (!window || !bar || bar.window != window || (window.styleMask & NSWindowStyleMaskFullScreen) || DPTabsAtTop(window) ||
+    if (!window || !bar || bar.window != window || DPTabsAtTop(window) ||
         DPWindowSidebarDocked(window))
         return NO;
     NSRect cornerRect = [corner convertRect:corner.bounds toView:nil], barRect = [bar convertRect:bar.bounds toView:nil];
@@ -285,6 +285,9 @@ CGFloat DPHiddenToolbarHeaderAmount(NSWindow *window) {
     if (best) {
         DPToolbarHover *hover = [DPToolbarHover forPane:best];
         CGFloat inPlace = hover ? hover.inPlaceProgress : (DPKeptInPlace(best) ? 1 : 0);
+        // The corner over the toolbar only shows while the toolbar does, so its row goes back level with the toolbar's buttons.
+        BOOL showing = hover.revealed || hover.progress > 0 || DPToolbarHasPermissionRequest(hover);
+        if (showing && DPCornerFollowsToolbar(DPToolbarCorner(window), hover.bar)) return 0;
         return DPHideToolbar.progress * (1 - inPlace);
     }
     if (DPShowToolbarWithTopTabs.on && DPTabsAtTop(window)) return 0;

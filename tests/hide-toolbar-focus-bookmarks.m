@@ -87,8 +87,10 @@ NSString *DPChoice(DPPatch *patch) { return @"dia"; }
 @end
 
 @interface DPVisibleWindow : NSWindow
+@property BOOL simulateFullScreen;
 @end
 @implementation DPVisibleWindow
+- (NSWindowStyleMask)styleMask { return super.styleMask | (self.simulateFullScreen ? NSWindowStyleMaskFullScreen : 0); }
 - (BOOL)isVisible { return YES; }
 @end
 
@@ -295,15 +297,18 @@ int main(void) {
         CHECK(NSEqualRects(sbRow.frame, NSMakeRect(18, 14, 166, 34)), "repeated sidebar header layout does not double-lift row");
 
         DPToolbarHover *ch = [DPToolbarHover forPane:cp];
+        DPRevealToolbarOnHover.on = YES;
+        [cp layout];
         ch.revealed = YES;
         ch.progress = 1;
         [cp layout];
         [cornerHeader layout];
         closeRect = DPCloseButtonInWindow(lights);
-        CHECK(fabs(NSMinX(closeRect) - 14) < 0.5 && fabs(NSMinY(closeRect) - 14) < 0.5,
+        CHECK(ch.revealed && fabs(NSMinX(closeRect) - 14) < 0.5 && fabs(NSMinY(closeRect) - 14) < 0.5,
               "window buttons stay cornered during hover reveal");
         ch.revealed = NO;
         ch.progress = 0;
+        DPRevealToolbarOnHover.on = NO;
 
         gBesideSidebar = YES;
         DPShowToolbarWithSidebar.on = YES;
@@ -392,14 +397,47 @@ int main(void) {
         DPApplyToolbarOpacity(nh);
         CHECK(corner.alphaValue == 0 && [corner hitTest:overCorner] == nil, "1.61: the corner hides again with the toolbar");
 
+        ((DPVisibleWindow *)nwin).simulateFullScreen = YES;
+        nh.progress = 1;
+        DPApplyToolbarOpacity(nh);
+        CHECK(corner.alphaValue == 1, "full screen: revealing the toolbar restores the corner");
+        nh.progress = 0;
+        DPApplyToolbarOpacity(nh);
+        CHECK(corner.alphaValue == 0 && [corner hitTest:overCorner] == nil, "full screen: hidden corner passes clicks through");
+        ((DPVisibleWindow *)nwin).simulateFullScreen = NO;
+
+        DPRevealToolbarOnHover.on = YES;
+        [ncp layout];
+        [nwin.contentView layoutSubtreeIfNeeded];
+        nh.revealed = YES;
+        CHECK(NSEqualRects(nRow.frame, NSMakeRect(18, 9, 104, 34)), "1.61: the corner's buttons are level with the toolbar as soon as it starts to show");
+        nh.progress = 1;
+        [ncp layout];
+        [nHeader layout];
+        CHECK(nh.revealed && NSEqualRects(nRow.frame, NSMakeRect(18, 9, 104, 34)), "1.61: they stay level while it shows");
+        nh.revealed = NO;
+        [nHeader layout];
+        CHECK(NSEqualRects(nRow.frame, NSMakeRect(18, 9, 104, 34)), "1.61: they don't jump while it fades out");
+        nh.progress = 0;
+        [ncp layout];
+        c = DPCloseButtonInWindow(nLights);
+        CHECK(fabs(NSMinX(c) - DPTopTabsButtonInset) < 0.5 && fabs(NSMinY(c) - DPTopTabsButtonInset) < 0.5,
+              "1.61: they go back to the window corner once it's hidden");
+        DPRevealToolbarOnHover.on = NO;
+        [ncp layout];
+
         NSView *siteButton = [[NSView alloc] initWithFrame:NSMakeRect(300, 0, 30, 42)];
         [nbar addSubview:siteButton];
         _TtC13NavigationBar31WebsitePermissionRequestPopover *prompt = [_TtC13NavigationBar31WebsitePermissionRequestPopover new];
         [prompt showRelativeToRect:siteButton.bounds ofView:siteButton preferredEdge:NSMaxYEdge];
         CHECK(prompt.opened && nbar.alphaValue == 1 && corner.alphaValue == 1 && [corner hitTest:overCorner] != nil,
               "1.61: a permission prompt reveals the toolbar and the corner with it");
+        CHECK(NSEqualRects(nRow.frame, NSMakeRect(18, 9, 104, 34)), "1.61: a permission prompt lines the corner's buttons up with the toolbar");
         [prompt popoverDidClose:nil];
         CHECK(nbar.alphaValue == 0 && corner.alphaValue == 0 && [corner hitTest:overCorner] == nil, "1.61: closing the prompt hides both again");
+        c = DPCloseButtonInWindow(nLights);
+        CHECK(fabs(NSMinX(c) - DPTopTabsButtonInset) < 0.5 && fabs(NSMinY(c) - DPTopTabsButtonInset) < 0.5,
+              "1.61: closing the prompt puts the buttons back in the window corner");
         [siteButton removeFromSuperview];
 
         gBesideSidebar = YES;

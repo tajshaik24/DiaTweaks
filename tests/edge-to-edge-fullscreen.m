@@ -463,14 +463,16 @@ static void TestSidebarHeaderFollowsToolbar(void) {
 
     SetPatches(NO, NO);
     _TtC6Window14PlatformWindow *window = MakeWindow(NSMakeSize(900, 600), NO);
-    Fixture f = MakeFixture(window, NSMakeRect(220, 6, 674, 588));
+    Fixture f = MakeFixture(window, NSMakeRect(6, 6, 888, 588));
     f.rounded.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;  // Dia keeps its toolbar at the content's top.
     f.bar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     _TtC10TabSidebar17SidebarHeaderView *header = [[_TtC10TabSidebar17SidebarHeaderView alloc] initWithFrame:NSMakeRect(0, 550, 128, 50)];
     NSRect stock = NSMakeRect(18, 7, 104, 34);
     NSStackView *row = [[NSStackView alloc] initWithFrame:stock];
     [header addSubview:row];
-    [window.contentView addSubview:header];
+    NSView *corner = [[_TtC10TabSidebar17SidebarCornerView alloc] initWithFrame:window.contentView.bounds];
+    [window.contentView addSubview:corner];
+    [corner addSubview:header];
     [header layout];
     Check(NSEqualRects(row.frame, stock), @"header: off leaves Dia's row alone");
     Check(fabs(TopOf(row, window) - TopOf(f.bar, window)) < 0.01, @"header: the fixture starts with the row level with the toolbar");
@@ -479,7 +481,7 @@ static void TestSidebarHeaderFollowsToolbar(void) {
     [header layout];  // Dia lays the header out before it places the page.
     Check(NSEqualRects(row.frame, stock), @"header: nothing to follow until the toolbar is lifted");
     header.needsLayout = NO;
-    f.container.frame = NSMakeRect(220, 6, 674, 588);  // Dia places the page with Edge-to-Edge on.
+    f.container.frame = NSMakeRect(6, 6, 888, 588);  // Dia places the page with Edge-to-Edge on.
     Check(header.needsLayout, @"header: lifting the toolbar lays the header out again");
     [header layout];
     CGFloat lifted = 26 - TopOf(f.bar, window);
@@ -563,7 +565,6 @@ static void TestDia161Headers(void) {
     Check(NSMinX(cornerRow.frame) == NSMinX(cornerStock) - lift && NSMinX(sidebarRow.frame) == NSMinX(sidebarStock) - lift,
           ([NSString stringWithFormat:@"1.61 sidebar open: both rows move left as far as they went up (corner x %.1f, sidebar x %.1f)", NSMinX(cornerRow.frame), NSMinX(sidebarRow.frame)]));
     Check(fabs(TopOf(sidebarRow, window) - TopOf(f.bar, window)) < 0.01, @"1.61 sidebar open: the sidebar's own row follows too");
-
     Check(!DPCornersRound(clip.layer, NO) && DPCornersRound(clip.layer, YES), @"1.61 sidebar open: the pane's corners by the sidebar go square, the window side stays round");
     NSView *right = AddPane(f, NSMakeRect(337, 0, 343, 600));
     f.container.frame = open;
@@ -582,9 +583,18 @@ static void TestDia161Headers(void) {
           @"1.61: with Edge-to-Edge on, the row's x in the window is equal with sidebar open vs closed");
     Check(!DPCornersRound(clip.layer, NO), @"1.61 sidebar closed: the pane's left corners stay square");
 
+    SetFullScreen(window, YES);
+    [cornerHeader layout];
+    Check(fabs(TopOf(cornerRow, window) - TopOf(f.bar, window)) < 0.01,
+          @"1.61 full screen: the visible corner row stays level with the toolbar");
+    f.container.frame = open;
+    [cornerHeader layout];
+    Check(NSEqualRects(cornerRow.frame, cornerStock), @"1.61 full screen: the open sidebar's row keeps Dia's place");
+    SetFullScreen(window, NO);
     f.container.frame = open;
     [cornerHeader layout];
     Check(NSMinX(cornerRow.frame) == NSMinX(cornerStock) - lift, @"1.61 sidebar reopened: the corner row moves left again");
+    f.container.frame = closed;
     DPHideTrafficLights.on = YES;
     [cornerHeader layout];
     Check(NSMinX(cornerRow.frame) == NSMinX(cornerStock) && fabs(TopOf(cornerRow, window) - TopOf(f.bar, window)) < 0.01,
@@ -595,7 +605,7 @@ static void TestDia161Headers(void) {
     Relayout(&DPEdgeToEdge);
     [sidebarHeader layout];
     [cornerHeader layout];
-    Check(NSEqualRects(f.container.frame, open), @"1.61 off: Dia's exact page frame comes back");
+    Check(NSEqualRects(f.container.frame, closed), @"1.61 off: Dia's exact page frame comes back");
     Check(NSEqualRects(cornerRow.frame, cornerStock) && NSEqualRects(sidebarRow.frame, sidebarStock), @"1.61 off: Dia's exact row frames come back");
     Check(DPCornersRound(clip.layer, NO) && DPCornersRound(clip.layer, YES) && clip.layer.maskedCorners == (DPLeftCorners | DPRightCorners),
           @"1.61 off: the pane's corners are Dia's again");
@@ -604,9 +614,10 @@ static void TestDia161Headers(void) {
     [f.container removeFromSuperview];
 
     SetPatches(YES, NO);
-    Fixture g = MakeFixture(window, open);
+    Fixture g = MakeFixture(window, closed);
     [g.bar removeFromSuperview];
-    NSStackView *row = AddHeader(window.contentView, NSMakeRect(0, 550, 128, 50), cornerStock);
+    [window.contentView addSubview:corner];
+    NSStackView *row = AddHeader(corner, corner.bounds, cornerStock);
     NSView *header = row.superview;
     g.rounded.frame = g.container.bounds;
     [window.contentView layoutSubtreeIfNeeded];
