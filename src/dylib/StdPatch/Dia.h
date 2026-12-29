@@ -2,6 +2,7 @@
 #define DPDiaToolbarController  "_TtC13NavigationBar27NavigationBarViewController"
 #define DPDiaCapsuleButton      "_TtC13NavigationBar26NavigationBarCapsuleButton"
 #define DPDiaWebsitePermissionPopover "_TtC13NavigationBar31WebsitePermissionRequestPopover"
+#define DPDiaAddMenu            "_TtC18TabAdditionGallery39TabAdditionGalleryPopoverViewController"
 #define DPDiaBookmarksBar       "_TtC11BookmarkBar15BookmarkBarView"
 #define DPDiaAddressField       "_TtC13NavigationBar16AssistantBarView"
 #define DPDiaToggleControl      "_TtC13NavigationBar13ToggleControl"

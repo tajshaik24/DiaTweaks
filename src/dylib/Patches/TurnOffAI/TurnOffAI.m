@@ -15,6 +15,8 @@
 
 BOOL DPIsAITitle(NSString *title) {
     if (![title isKindOfClass:NSString.class] || [title hasPrefix:@"Chat with Support"]) return NO;
+    // Dia 1.62 repurposed File > Chat… (⌘E) to open the Add menu, which includes non-AI items.
+    if ([title isEqual:@"Chat…"] && objc_getClass(DPDiaAddMenu)) return NO;
     static NSSet<NSString *> *titles;
     static dispatch_once_t once;
     dispatch_once(&once, ^{

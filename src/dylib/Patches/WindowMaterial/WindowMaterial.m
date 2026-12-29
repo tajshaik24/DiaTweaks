@@ -1,7 +1,7 @@
 #import "StdPatch/StdPatch.h"
 
 extern DPPatch DPWindowMaterial, DPTranslucentSidebar;
-static char DPHiddenKey, DPDiaHiddenKey, DPMaterialKey, DPGlassKey, DPOpaqueKey, DPAppliedKey, DPPendingMaterialKey;
+static char DPHiddenKey, DPDiaHiddenKey, DPMaterialKey, DPGlassKey, DPGlassFitKey, DPOpaqueKey, DPAppliedKey, DPPendingMaterialKey;
 // Weak, since Dia drops tint views without telling us; `count` keeps zeroed entries, `anyObject` doesn't.
 static NSHashTable<NSView *> *DPAppliedTintViews;
 static NSHashTable *DPHidingClasses;
@@ -101,6 +101,70 @@ static NSVisualEffectMaterial DPWindowBackgroundMaterial(NSWindow *window) {
     return effect ? ((NSVisualEffectView *)effect).material : NSVisualEffectMaterialUnderWindowBackground;
 }
 
+// How far up from `from` the pane is painted solid by views as wide as it is.
+static CGFloat DPSolidTop(NSView *view, NSView *pane, CGFloat from) {
+    if (view.hidden || view.alphaValue < 1) return from;
+    CGColorRef color = view.layer.backgroundColor;
+    if (color && CGColorGetAlpha(color) >= 1) {
+        NSRect rect = [view convertRect:view.bounds toView:pane], page = pane.bounds;
+        if (NSMinX(rect) <= NSMinX(page) + 1 && NSMaxX(rect) >= NSMaxX(page) - 1 && NSMinY(rect) <= from + 1) from = MAX(from, NSMaxY(rect));
+    }
+    for (NSView *sub in view.subviews) from = DPSolidTop(sub, pane, from);
+    return from;
+}
+
+// Glass costs the most GPU power behind the page, where only see-through pages like the new tab page show it.
+static NSRect DPGlassFrame(NSView *content, BOOL *faded) {
+    NSRect full = content.bounds;
+    NSView *pane = DPFindView(content.window.contentView, ^BOOL(NSView *view) {
+        return DPIsKind(view, DPDiaPaneFrame) && !view.isHiddenOrHasHiddenAncestor;
+    });
+    if (!pane) return full;
+    // An open Peek fades the page from a view above it, and closing it doesn't lay the page out again.
+    for (NSView *view = pane.superview; view; view = view.superview) {
+        CALayer *layer = view.layer.presentationLayer ?: view.layer;
+        if (layer && layer.opacity < 1) return *faded = YES, full;
+    }
+    CGFloat solid = NSMinY(pane.bounds), last;
+    do solid = DPSolidTop(pane, pane, last = solid); while (solid > last);
+    if (solid < NSMaxY(pane.bounds) - 1) return full;
+
+    NSRect page = [pane convertRect:pane.bounds toView:content], strip = NSZeroRect, rest;
+    CGFloat gaps[] = { [NSMinXEdge] = NSMinX(page) - NSMinX(full), [NSMinYEdge] = NSMinY(page) - NSMinY(full),
+                       [NSMaxXEdge] = NSMaxX(full) - NSMaxX(page), [NSMaxYEdge] = NSMaxY(full) - NSMaxY(page) };
+    for (NSRectEdge edge = NSMinXEdge; edge <= NSMaxYEdge; edge++) {
+        if (gaps[edge] < 1) continue;
+        if (!NSIsEmptyRect(strip)) return full;
+        // Reach under the page's rounded corners, past the glass's own.
+        NSDivideRect(full, &strip, &rest, gaps[edge] + 2 * content.layer.cornerRadius + 32, edge);
+    }
+    return strip;
+}
+
+static void DPTrimGlass(NSView *glass) {
+    id token = [NSObject new];
+    DPSet(glass, &DPGlassFitKey, token);
+    __weak NSView *weakGlass = glass;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        NSView *view = weakGlass;
+        if (!view.superview || DPGet(view, &DPGlassFitKey) != token) return;
+        BOOL faded = NO;
+        NSRect frame = DPGlassFrame(view.superview, &faded);
+        view.hidden = NSIsEmptyRect(frame);
+        if (!view.hidden) view.frame = frame;
+        if (faded) DPTrimGlass(view);
+    });
+}
+
+// Dia lays out before it swaps the page, so show all the glass at once and trim it after things settle.
+static void DPFitGlass(NSView *content) {
+    NSView *glass = DPGet(content, &DPGlassKey);
+    if (!glass) return;
+    if (!NSEqualRects(glass.frame, content.bounds)) glass.frame = content.bounds;
+    glass.hidden = NO;
+    DPTrimGlass(glass);
+}
+
 static void DPApplyMaterialBody(NSView *tint, BOOL floating) {
     NSView *content = tint.superview;
     if (!content) return;
@@ -160,6 +224,7 @@ static void DPApplyMaterialBody(NSView *tint, BOOL floating) {
         [content addSubview:glassView positioned:NSWindowBelow relativeTo:nil];
         DPSet(content, &DPGlassKey, glassView);
         DPSetValueForKey(glassView, @"_variant", @(value));
+        if (!floating) DPFitGlass(content);
     } else if (glassView) {
         id currentRadius = DPValueForKey(glassView, @"cornerRadius");
         if (currentRadius && [currentRadius doubleValue] != content.layer.cornerRadius)
@@ -206,6 +271,12 @@ static void DPWindowFrame_layout(NSView *self, SEL _cmd) {
     if (!DPWindowMaterial.on && !DPAppliedTintViews.anyObject) return;
     NSView *tint = DPTintIn(self);
     if (DPWindowMaterial.on || DPGet(tint, &DPAppliedKey)) DPApplyMaterialUnder(tint, NO);
+}
+
+// Refit from the page's layout only: resizing the glass lays out the window again.
+static void DPContentPane_layout(NSView *self, SEL _cmd) {
+    DPCallOriginal(DPContentPane_layout, self);
+    if (DPWindowMaterial.on) DPFitGlass(DPTintIn(self.window.contentView.superview).superview);
 }
 
 static void DPFloatingSidebar_layout(NSView *self, SEL _cmd) {
@@ -269,6 +340,7 @@ NSString *DPVerifyWindowMaterial(DPPatch *patch) {
 
 static void DPInstallWindowMaterial(void) {
     DPHook(DPDiaWindowFrame, @selector(layout), (IMP)DPWindowFrame_layout);
+    DPHook(DPDiaContentPane, @selector(layout), (IMP)DPContentPane_layout);
     DPHook(DPDiaFloatingSidebar, @selector(layout), (IMP)DPFloatingSidebar_layout);
     DPHook(DPDiaWindowBackgroundTile, @selector(updateLayer), (IMP)DPBackgroundTile_updateLayer);
 }
@@ -281,7 +353,7 @@ DP_PATCH(DPWindowMaterial) {
     .symbol = @"circle.on.app.liquid.glass.fill square.2.layers.3d.top.filled",
     .tint = @"systemTealColor",
     .section = @"Sidebar & Tab Bar",
-    .classes = DPClasses(DPDiaWindowFrame, DPDiaWindowTint, DPDiaWindowBackgroundTile, DPDiaFloatingSidebar),
+    .classes = DPClasses(DPDiaWindowFrame, DPDiaWindowTint, DPDiaWindowBackgroundTile, DPDiaFloatingSidebar, DPDiaContentPane),
     .choice = @"windowMaterialChoice",
     .defaultChoice = @"glass.17",
     .choices = DPMaterialChoices,

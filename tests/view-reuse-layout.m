@@ -939,6 +939,24 @@ static void TestPullRequestRepoAndCompactTabRows(void) {
     DPCompactTabRows.apply(&DPCompactTabRows);
     [group layout];
     Check(fabs(NSMinY(header.frame) - 62) < 0.01, @"CompactTabRows: turning off restores exact original group header Y");
+
+    // Dia's own frames for a folder in Compact and Small rows, closed then open.
+    for (NSString *size in @[ @"compact", @"small" ]) {
+        gCompactChoice = size;
+        CGFloat row = [size isEqual:@"small"] ? 30 : 37, centers[2];
+        for (int open = 0; open < 2; open++) {
+            _TtC5TabUI16TabGroupCellView *folder = [[_TtC5TabUI16TabGroupCellView alloc] initWithFrame:NSMakeRect(0, 0, 190, open ? row * 2 : row)];
+            NSView *folderHeader = [[NSView alloc] initWithFrame:NSMakeRect(6, 1.5, 178, open ? 38 : row)];
+            [folder addSubview:folderHeader];
+            DPCompactTabRows.on = YES;
+            [folder layout];
+            centers[open] = NSMidY(folderHeader.frame);
+            DPCompactTabRows.on = NO;
+            [folder layout];
+            Check(fabs(NSMinY(folderHeader.frame) - 1.5) < 0.01, @"CompactTabRows: turning off restores a folder's header");
+        }
+        Check(fabs(centers[0] - row / 2) < 0.01 && fabs(centers[1] - centers[0]) < 0.01, @"CompactTabRows: a folder's title stays put as it opens");
+    }
 }
 
 static NSTextField *DPEmojiLabelIn(NSView *view) {

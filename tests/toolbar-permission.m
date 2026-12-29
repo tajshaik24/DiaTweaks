@@ -43,6 +43,27 @@ void DPRepaintTabs(NSWindow *window) {}
 
 typedef _TtC13NavigationBar31WebsitePermissionRequestPopover PermissionPopover;
 
+@interface _TtC18TabAdditionGallery39TabAdditionGalleryPopoverViewController : NSViewController
+@end
+@implementation _TtC18TabAdditionGallery39TabAdditionGalleryPopoverViewController
+@end
+
+static char DPShownKey;
+static BOOL DPRejectPopoverShow;
+
+static BOOL DPPopover_isShown(NSPopover *self, SEL _cmd) {
+    return [DPGet(self, &DPShownKey) boolValue];
+}
+
+static void DPPopover_show(NSPopover *self, SEL _cmd, NSRect rect, NSView *anchor, NSRectEdge edge) {
+    NSView *bar = anchor.superview;
+    NSPoint point = NSMakePoint(NSMidX(bar.frame), NSMidY(bar.frame));
+    BOOL reject = DPRejectPopoverShow;
+    DPRejectPopoverShow = NO;
+    BOOL opened = !reject && bar.alphaValue == 1 && NSMinY(bar.frame) == 0 && [bar hitTest:point];
+    DPSet(self, &DPShownKey, @(opened));
+}
+
 static NSView *DPSiteButton(void) {
     NSView *pane = [[NSClassFromString(@(DPDiaContentPane)) alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     NSView *bar = [[NSClassFromString(@(DPDiaToolbar)) alloc] initWithFrame:NSMakeRect(0, 0, 300, 40)];
@@ -54,12 +75,15 @@ static NSView *DPSiteButton(void) {
     return button;
 }
 
-static void DPShow(PermissionPopover *popover, NSView *button) {
+static void DPShow(NSPopover *popover, NSView *button) {
     [popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSMaxYEdge];
 }
 
 int main(void) {
     @autoreleasepool {
+        method_setImplementation(class_getInstanceMethod(NSPopover.class, @selector(showRelativeToRect:ofView:preferredEdge:)),
+                                 (IMP)DPPopover_show);
+        method_setImplementation(class_getInstanceMethod(NSPopover.class, @selector(isShown)), (IMP)DPPopover_isShown);
         DPHideToolbar.on = YES;
         DPHideToolbar.progress = 1;
         DPHideToolbar.install();
@@ -96,6 +120,26 @@ int main(void) {
         NSCAssert(firstBar.alphaValue == 1, @"turning on Hide Toolbar does not interrupt a pending request");
         [prompt popoverDidClose:nil];
         NSCAssert(firstBar.alphaValue == 0, @"closing the prompt honors the changed preference");
-        puts("all website permission toolbar checks passed");
+
+        NSPopover *addMenu = [NSPopover new];
+        addMenu.contentViewController = [_TtC18TabAdditionGallery39TabAdditionGalleryPopoverViewController new];
+        DPShow(addMenu, first);
+        NSCAssert(addMenu.shown && firstBar.alphaValue == 1 && secondBar.alphaValue == 0,
+                  @"Dia's Add menu opens against a visible toolbar");
+
+        [NSNotificationCenter.defaultCenter postNotificationName:NSPopoverDidCloseNotification object:addMenu];
+        NSCAssert(firstBar.alphaValue == 0 && NSMaxY(firstBar.frame) == 0,
+                  @"closing the Add menu hides the toolbar again");
+
+        NSPopover *other = [NSPopover new];
+        other.contentViewController = [NSViewController new];
+        DPShow(other, first);
+        NSCAssert(!other.shown && firstBar.alphaValue == 0, @"other popovers leave the toolbar hidden");
+
+        DPRejectPopoverShow = YES;
+        DPShow(addMenu, first);
+        NSCAssert(!addMenu.shown && firstBar.alphaValue == 0,
+                  @"an Add menu that fails to open leaves the toolbar hidden");
+        puts("all website permission and Add menu toolbar checks passed");
     }
 }

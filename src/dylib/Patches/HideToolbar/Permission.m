@@ -34,14 +34,28 @@ static void DPPermissionPopover_show(NSPopover *self, SEL _cmd, NSRect rect, NSV
     if (!self.isShown) DPTrackPermissionPopover(self, nil);
 }
 
+static void DPAddMenu_show(NSPopover *self, SEL _cmd, NSRect rect, NSView *anchor, NSRectEdge edge) {
+    BOOL addMenu = DPIsKind(self.contentViewController, DPDiaAddMenu);
+    if (addMenu) DPTrackPermissionPopover(self, DPToolbarForAnchor(anchor));
+    DPCallOriginal(DPAddMenu_show, self, rect, anchor, edge);
+    if (addMenu && !self.isShown) DPTrackPermissionPopover(self, nil);
+}
+
 static void DPPermissionPopover_didClose(NSPopover *self, SEL _cmd, NSNotification *note) {
     DPCallOriginal(DPPermissionPopover_didClose, self, note);
     DPTrackPermissionPopover(self, nil);
 }
 
 void DPInstallToolbarPermissionReveal(void) {
-    Class popover = objc_getClass(DPDiaWebsitePermissionPopover);
     SEL show = @selector(showRelativeToRect:ofView:preferredEdge:), close = @selector(popoverDidClose:);
+    // Dia's Add menu, which its Chat shortcut opens, is a plain popover on a toolbar button.
+    DPHookClass(NSPopover.class, show, (IMP)DPAddMenu_show);
+    [NSNotificationCenter.defaultCenter addObserverForName:NSPopoverDidCloseNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        NSPopover *popover = note.object;
+        if (DPIsKind(popover.contentViewController, DPDiaAddMenu)) DPTrackPermissionPopover(popover, nil);
+    }];
+
+    Class popover = objc_getClass(DPDiaWebsitePermissionPopover);
     if (!class_getInstanceMethod(popover, show) || !class_getInstanceMethod(popover, close)) return;
     DPHookClass(popover, show, (IMP)DPPermissionPopover_show);
     DPHookClass(popover, close, (IMP)DPPermissionPopover_didClose);

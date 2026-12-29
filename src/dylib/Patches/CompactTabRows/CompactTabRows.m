@@ -289,7 +289,8 @@ static char DPHeaderYKey;
 static void DPGroupCell_layout(NSView *self, SEL _cmd) {
     DPCallOriginal(DPGroupCell_layout, self);
     CGFloat target = DPCompactRowHeight();
-    BOOL active = DPCompactTabRows.on && NSHeight(self.bounds) > target + 0.5;
+    // Closed folders too: Dia offsets their header 1.5 pt without shrinking it, so it would jump up as one opens.
+    BOOL active = DPCompactTabRows.on;
     for (NSView *header in self.subviews) {
         if (DPIsKind(header, DPDiaTabGroupBackground)) continue;
         if (!active && !DPGet(header, &DPHeaderYKey)) continue;

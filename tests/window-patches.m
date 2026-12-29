@@ -103,8 +103,10 @@ BOOL DPMsgBool(id object, SEL sel) { return ((BOOL (*)(id, SEL))objc_msgSend)(ob
 @interface _TtC6Window14PlatformWindow : NSWindow
 @property (nonatomic) CGFloat fakeCornerRadius;
 @property (nonatomic) BOOL fakeVisible;
+@property (nonatomic, strong) NSView *fakeContentView;
 @end
 @implementation _TtC6Window14PlatformWindow
+- (NSView *)contentView { return self.fakeContentView ?: [super contentView]; }
 - (CGFloat)_cornerRadius { return self.fakeCornerRadius; }
 - (void)_setCornerRadius:(CGFloat)r { self.fakeCornerRadius = r; }
 - (void)_updateWindowCornerMask {}
@@ -181,6 +183,11 @@ static int gSubviewReads;
 @interface _TtC6Window20ContentContainerView : NSView
 @end
 @implementation _TtC6Window20ContentContainerView
+@end
+
+@interface _TtC11ContentPane15ContentPaneView : NSView
+@end
+@implementation _TtC11ContentPane15ContentPaneView
 @end
 
 @interface _TtC13NavigationBar17NavigationBarView : NSView
@@ -386,6 +393,7 @@ int main(void) {
         Class ntpPageClass = DPRegisterClass(DPDiaNewTabPage, NSView.class);
         Class peek160Cls = DPRegisterClass(DPDiaPeekHostView160, NSView.class);
         Class peek159Cls = DPRegisterClass(DPDiaPeekHostView, NSView.class);
+        Class paneFrameCls = DPRegisterClass(DPDiaPaneFrame, NSView.class);
 
         Class tileCls = objc_getClass(DPDiaWindowBackgroundTile);
         IMP layerShadow = class_getMethodImplementation(CALayer.class, @selector(setShadowPath:));
@@ -664,6 +672,142 @@ int main(void) {
         NSView *afterOff = nil;
         for (NSView *sub in floatContent.subviews) if ([sub isKindOfClass:glassCls]) afterOff = sub;
         CHECK(afterOff == nil, "WindowMaterial removes glass view cleanly when turned off");
+
+        _TtC6Window14PlatformWindow *fitWin = DPMakeBrowserWindow(NO, NO);
+        fitWin.backgroundColor = nil;
+        NSRect fitBounds = NSMakeRect(0, 0, 800, 600);
+        _TtC6Window24PlatformWindowThemeFrame *fitFrame = [[_TtC6Window24PlatformWindowThemeFrame alloc] initWithFrame:fitBounds];
+        NSView *fitContent = [[NSView alloc] initWithFrame:fitBounds];
+        fitContent.wantsLayer = YES;
+        fitContent.layer.cornerRadius = 16;
+        _TtC15WindowTreatment31WindowBackgroundOverlayTintView *fitTint = [[_TtC15WindowTreatment31WindowBackgroundOverlayTintView alloc] initWithFrame:fitBounds];
+        _TtC5ARCUI19BackgroundColorView *fitWash = [[_TtC5ARCUI19BackgroundColorView alloc] initWithFrame:fitBounds];
+        [fitTint addSubview:fitWash];
+        [fitContent addSubview:fitTint];
+        [fitFrame addSubview:fitContent];
+        [fitWin.contentView addSubview:fitFrame];
+        fitWin.fakeContentView = fitContent;
+
+        NSView *fitPane = [[paneFrameCls alloc] initWithFrame:NSMakeRect(190, 0, 610, 600)];
+        fitPane.wantsLayer = YES;
+        _TtC11ContentPane15ContentPaneView *fitContentPane = [[_TtC11ContentPane15ContentPaneView alloc] initWithFrame:fitPane.bounds];
+        fitContentPane.wantsLayer = YES;
+        fitContentPane.layer.backgroundColor = NSColor.clearColor.CGColor;
+        [fitPane addSubview:fitContentPane];
+        NSView *fitPage = [[NSView alloc] initWithFrame:fitPane.bounds];
+        fitPage.wantsLayer = YES;
+        fitPage.layer.backgroundColor = NSColor.whiteColor.CGColor;
+        [fitPane addSubview:fitPage];
+        [fitWin.contentView addSubview:fitPane];
+        gFakeWindows = @[ fitWin ];
+
+        NSRect fitStrip = NSMakeRect(0, 0, 190 + 2 * fitContent.layer.cornerRadius + 32, NSHeight(fitBounds));
+        DPWindowMaterial.on = YES;
+        DPWindowMaterial.apply(&DPWindowMaterial);
+        NSView *fitGlass = nil;
+        for (NSView *sub in fitContent.subviews) if ([sub isKindOfClass:glassCls]) fitGlass = sub;
+        CHECK(fitGlass != nil && !fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial glass fills content.bounds right after the first apply before shrinking");
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitStrip),
+              "WindowMaterial shrinks glass to the uncovered left strip plus corner overlap after drain");
+
+        [fitFrame layout];
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitStrip),
+              "WindowMaterial theme frame layout does not reset settled glass to full window");
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitStrip),
+              "WindowMaterial glass stays at the left strip after theme frame layout and drain");
+
+        fitPage.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:0.7].CGColor;
+        [fitContentPane layout];
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial grows glass back to full window immediately for a translucent page");
+
+        fitPage.layer.backgroundColor = NSColor.whiteColor.CGColor;
+        fitPane.frame = fitContent.bounds;
+        fitPage.frame = fitPane.bounds;
+        [fitContentPane layout];
+        DPDrainMainQueue(0.7);
+        CHECK(fitGlass.hidden, "WindowMaterial hides glass after drain when an opaque page covers the whole window");
+
+        fitPane.frame = NSMakeRect(190, 0, 610, 600);
+        fitPage.frame = fitPane.bounds;
+        [fitContentPane layout];
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial shows full glass immediately when the pane uncovers the left strip");
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitStrip),
+              "WindowMaterial fits glass to the left strip after drain once uncovered");
+
+        fitPane.frame = NSInsetRect(fitContent.bounds, 5, 5);
+        fitPage.frame = fitPane.bounds;
+        [fitContentPane layout];
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial keeps glass full window when more than one edge is uncovered");
+
+        [fitPage removeFromSuperview];
+        fitPane.frame = NSMakeRect(190, 0, 610, 600);
+        NSView *fitTopBar = [[NSView alloc] initWithFrame:NSMakeRect(0, NSHeight(fitPane.bounds) - 42, NSWidth(fitPane.bounds), 42)];
+        fitTopBar.wantsLayer = YES;
+        fitTopBar.layer.backgroundColor = NSColor.whiteColor.CGColor;
+        NSView *fitBottom = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(fitPane.bounds), NSHeight(fitPane.bounds) - 42)];
+        fitBottom.wantsLayer = YES;
+        fitBottom.layer.backgroundColor = NSColor.whiteColor.CGColor;
+        [fitPane addSubview:fitTopBar];
+        [fitPane addSubview:fitBottom];
+        [fitContentPane layout];
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitStrip),
+              "WindowMaterial shrinks glass to the left strip when stacked opaque children cover the pane");
+
+        fitTopBar.alphaValue = 0;
+        [fitContentPane layout];
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial grows glass to full window immediately when the top bar turns transparent");
+
+        [fitTopBar removeFromSuperview];
+        [fitBottom removeFromSuperview];
+        fitPage.frame = fitPane.bounds;
+        fitPage.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:0.7].CGColor;
+        [fitPane addSubview:fitPage];
+        [fitContentPane layout];
+        fitPage.layer.backgroundColor = NSColor.whiteColor.CGColor;
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitStrip),
+              "WindowMaterial fits glass to the left strip after drain when a translucent page turns opaque after layout");
+
+        NSView *fitFade = [[NSView alloc] initWithFrame:fitContent.bounds];
+        fitFade.wantsLayer = YES;
+        [fitContent addSubview:fitFade];
+        [fitFade addSubview:fitPane];
+        [fitContentPane layout];
+        fitFade.alphaValue = 0.5;
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial keeps full glass while a view above the page is faded, as an open Peek does");
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial still keeps full glass the longer the page stays faded");
+        fitFade.alphaValue = 1;
+        DPDrainMainQueue(1.2);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitStrip),
+              "WindowMaterial trims glass again once the page is back, without another page layout");
+
+        [fitContentPane layout];
+        fitPage.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:0.7].CGColor;
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial shows full glass immediately on apply before an opaque page turns translucent");
+        DPDrainMainQueue(0.7);
+        CHECK(!fitGlass.hidden && NSEqualRects(fitGlass.frame, fitContent.bounds),
+              "WindowMaterial keeps full glass after drain when an opaque page turns translucent after layout");
+
+        DPWindowMaterial.on = NO;
+        DPWindowMaterial.apply(&DPWindowMaterial);
+        fitWin.fakeContentView = nil;
+        [fitFrame removeFromSuperview];
+        gFakeWindows = @[ matWin ];
         gMaterialChoice = @"material.7";
 
         _TtC6Window14PlatformWindow *normalWin = DPMakeBrowserWindow(NO, YES);
